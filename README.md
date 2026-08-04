@@ -1,0 +1,167 @@
+# NightDrive
+
+A single-player 3D browser game blending nighttime driving, psychological horror, and environmental storytelling.
+
+## Vision
+
+The player drives alone along dark roads while listening to horror stories, radio conversations, recordings, or paranormal accounts. The stories synchronize with visual and audio events in the environment.
+
+## Tech Stack
+
+- **Language**: TypeScript (strict mode)
+- **Bundler**: Vite 8
+- **3D Engine**: Babylon.js 9.18
+- **Physics**: Rapier 3D (Phase 2+)
+- **Testing**: Vitest (unit/integration), Playwright (E2E)
+- **Package Manager**: pnpm
+
+## Prerequisites
+
+- Node.js >= 20
+- pnpm >= 9
+
+## Setup
+
+```bash
+pnpm install
+```
+
+## Commands
+
+| Command              | Description                      |
+| -------------------- | -------------------------------- |
+| `pnpm dev`           | Start dev server with hot reload |
+| `pnpm build`         | Type-check and bundle for prod   |
+| `pnpm preview`       | Preview production build         |
+| `pnpm typecheck`     | Run TypeScript type checking     |
+| `pnpm lint`          | Run ESLint                       |
+| `pnpm lint:fix`      | Auto-fix lint issues             |
+| `pnpm format`        | Check formatting with Prettier   |
+| `pnpm format:fix`    | Auto-fix formatting              |
+| `pnpm test`          | Run Vitest tests                 |
+| `pnpm test:watch`    | Run tests in watch mode          |
+| `pnpm test:coverage` | Run tests with coverage report   |
+| `pnpm test:e2e`      | Run Playwright E2E tests         |
+
+## Controls
+
+| Key    | Action                                      |
+| ------ | ------------------------------------------- |
+| W      | Throttle                                    |
+| S      | Brake / reverse (stopped)                   |
+| A / D  | Steer                                       |
+| Space  | Handbrake                                   |
+| C      | Toggle driver / chase camera                |
+| V      | Recenter view (driver mode)                 |
+| R      | Reset vehicle                               |
+| M      | Toggle reduced motion (accessibility)       |
+| N      | Toggle procedural vibration (accessibility) |
+| F1     | Toggle debug panel                          |
+| F2     | Toggle physics wireframe                    |
+| F3     | Toggle wheel contact debug                  |
+| F4     | Toggle debug camera _[dev only]_            |
+| F5     | Toggle cabin anchor debug _[dev only]_      |
+| Escape | Release pointer lock                        |
+
+**Pointer lock**: In driver mode, click the canvas to capture the mouse and look
+around. Moving the mouse rotates the head view; Escape releases the lock. The
+driver camera is the **default mode** when the game starts.
+
+## WebGPU / WebGL Support
+
+NightDrive attempts to use WebGPU when available. If WebGPU fails, it automatically falls back to WebGL. The selected engine is displayed during loading and in the debug panel.
+
+## Project Structure
+
+```
+src/
+├── app/          # Application core (state machine, GameApplication, VehiclePresentation)
+├── audio/        # Audio engine adapter, buses, vehicle/environment audio, listener sync
+├── camera/       # Driver camera, head look, motion, shake, input, manager
+├── config/       # Game configuration and tuning (incl. audioConfig, hudConfig)
+├── debug/        # Dev-only debug panels and tools
+├── gameplay/     # Gameplay systems (future)
+├── input/        # Smoothed input (InputManager, InputSmoother)
+├── narrative/    # Narrative engine (future)
+├── persistence/  # Save system (future)
+├── physics/      # Rapier physics (fixed timestep)
+├── rendering/    # Babylon.js rendering layer
+│   ├── engine/   # Engine factory (WebGPU/WebGL)
+│   ├── scene/    # NightScene
+│   ├── camera/   # DebugCameraController
+│   ├── vehicle/  # Cabin visuals, instruments, steering wheel
+│   └── lifecycle/# DisposableStore
+└── ui/           # LoadingScreen, ErrorScreen, CameraControlsOverlay, HUD, audio UI,
+                  # subtitles, styles
+```
+
+## Status
+
+**Phase 5 — Audio, HUD, and Subtitles** _(complete)_
+
+- [x] Babylon AudioEngineV2 adapter (buses, loops, one-shots, listener) behind a `GameAudioEngine` contract
+- [x] Layered engine audio (idle/low/mid/high/load cross-fade + playback-rate RPM)
+- [x] Road noise and wind (speed-driven), tire screech and collision one-shots
+- [x] Night ambience loop + spatial power-line hum with synchronized WebAudio listener (+Z forward)
+- [x] Autoplay-gesture unlock screen, master mute (M in dev), F6 audio debug/settings panels
+- [x] Minimal HUD overlay (speed, gear, status pills, audio mute/locked)
+- [x] Subtitles (demo track) with a settings toggle
+- [x] Procedural 16-bit mono 22.05 kHz WAV generator + asset validation (`pnpm gen:audio`, `pnpm assets:validate`)
+- [x] 110 new unit tests (412 total) + 16 audio E2E tests (34 E2E total)
+- [x] Listener conversion validated: camera +Z forward maps to WebAudio forward exactly
+
+**Phase 4 — First-Person Driver Camera & Placeholder Cabin** _(complete)_
+
+- [x] First-person driver camera with pointer-lock head look
+- [x] Chase camera (C toggle) with configurable offset
+- [x] Debug free camera (F4, dev only)
+- [x] Secondary motion (acceleration pitch, braking pitch, curve roll, vertical)
+- [x] Deterministic camera vibration (seeded sine per axis)
+- [x] Placeholder late-1980s cabin (charcoal/amber palette, no textures)
+- [x] 16 named cabin anchors for future props
+- [x] Working steering wheel (processed steering angle)
+- [x] Speedometer, estimated tachometer, status indicators
+- [x] Accessibility controls (M: reduced motion, N: vibration toggle)
+- [x] Camera controls overlay (V recenter, mode indicator)
+- [x] 300 unit tests + E2E camera mode tests
+- [x] Camera orientation convention fixed: world forward is +z, no 180° flip
+
+**Phase 3 — Drivable Vehicle** _(complete)_
+
+- [x] Raycast wheel suspension (spring + damper)
+- [x] Tire model with friction ellipse + lateral slip
+- [x] Engine force, steering, brakes, reverse, handbrake
+- [x] Smoothed input (response/return speeds)
+- [x] Chase camera (C toggle)
+- [x] Wheel visuals + contact-point debug (F3)
+- [x] Reset (R) and upside-down recovery
+- [x] Telemetry in debug panel (speed, wheels, steer)
+- [x] 97 unit tests + 3 Playwright E2E tests
+
+**Phase 2 — Rapier and Chassis** _(complete)_
+
+- [x] Rapier 3D, fixed timestep, ground/road colliders, gravity
+- [x] Chassis rigid body with interpolation, reset, upside-down detection
+- [x] Physics debug wireframe (F2) and extended telemetry
+
+**Phase 1 — 3D Scene** _(complete)_
+
+- [x] Babylon.js engine with WebGPU/WebGL fallback
+- [x] Night scene with ground, road, props, lighting, fog
+- [x] Debug free camera
+- [x] Loading and error screens
+- [x] Debug panel (F1 toggle)
+- [x] Continuous integration workflow
+
+## Next
+
+**Phase 6 — Gameplay loop**: _Night runner mechanics, deliveries/timer, distance scoring, game-over screen, save system_
+
+## Known Issues
+
+- WebGPU not tested on real hardware (only WebGL in CI/headless)
+- Playwright E2E may require `--no-sandbox` in certain CI environments
+- Provisional wheel visuals (cylinders); full meshes pending
+- Placeholder cabin geometry — all meshes will be replaced by Blender art
+- No audio, no mirrors, no final textures
+- Tachometer is estimated (no real engine RPM source yet)

@@ -1,0 +1,591 @@
+import RAPIER from '@dimforge/rapier3d-compat';
+import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { Color3 } from '@babylonjs/core/Maths/math.color';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Quaternion } from '@babylonjs/core/Maths/math.vector';
+import type { Mesh } from '@babylonjs/core/Meshes/mesh';
+import type { Scene } from '@babylonjs/core/scene';
+import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import type { IDisposable } from '@/rendering/lifecycle/DisposableStore';
+import { PhysicsRenderSynchronizer } from '@/rendering/sync/PhysicsRenderSynchronizer';
+import type { VehicleConfig } from '@/config/vehicleConfig';
+import { defaultVehicleConfig, validateVehicleConfig } from '@/config/vehicleConfig';
+import type { VehicleInputState } from '@/input/VehicleInputState';
+import type { Quat, Vec3 } from './VehicleMath';
+import {
+  computeLocalVectors,
+  transformLocalToWorld,
+  pointVelocity,
+  addVec,
+  scaleVec,
+  dot,
+  clamp,
+} from './VehicleMath';
+import { castWheelRay } from './WheelRaycastSystem';
+import type { WheelRaycastOutput, RaycastFn } from './WheelRaycastSystem';
+import { CollisionGroups, interactionGroups } from '@/physics/collision/CollisionGroups';
+import { computeSuspensionForce } from './SuspensionSystem';
+import { computeSteerAngle } from './SteeringSystem';
+import { computeTireForces } from './TireForceSystem';
+import type { WheelStateData } from './WheelState';
+import { zeroWheelState } from './WheelState';
+import type { ChassisStateData } from './ChassisState';
+import { zeroChassisState, isUpsideDown } from './ChassisState';
+import type { VehicleMotionState } from './VehicleMotionState';
+import { zeroVehicleMotionState } from './VehicleMotionState';
+
+const _v3 = new Vector3();
+const _q = new Quaternion();
+const UP: Vec3 = { x: 0, y: 1, z: 0 };
+const DIRECTION_NEUTRAL_SPEED = 0.1;
+
+/**
+ * Raycast-based 4-wheel vehicle controller.
+ *
+ * Each fixed step (`step`) the controller:
+ *   1. Casts one ray per wheel down the suspension axis.
+ *   2. Computes per-wheel suspension spring/damping force and load.
+ *   3. Computes steering (speed-reduced) and per-wheel tyre forces
+ *      (longitudinal drive/brake + lateral grip, with a friction budget).
+ *   4. Applies all forces to the rigid body at the contact points.
+ *
+ * The chassis rigid body, collider and visual mesh are owned here, so the
+ * controller is a drop-in replacement for `ChassisController`.
+ */
+export class VehicleController implements IDisposable {
+  private readonly body: RAPIER.RigidBody;
+  private readonly mesh: Mesh | null;
+  private readonly visualRoot: TransformNode | null;
+  private readonly visualTransform: {
+    position: { x: number; y: number; z: number };
+    rotation: { x: number; y: number; z: number; w: number };
+  };
+  private readonly sync: PhysicsRenderSynchronizer | null;
+  private readonly config: VehicleConfig;
+  private readonly world: RAPIER.World;
+  private readonly wheelStates: WheelStateData[];
+  private readonly rayFn: RaycastFn;
+  private readonly sleepEnabled: boolean;
+  private state: ChassisStateData;
+  private motionState: VehicleMotionState;
+  /** Accumulated time the brake has been held in the reverse transition zone. */
+  private brakeHoldTime = 0;
+
+  constructor(
+    world: RAPIER.World,
+    scene: Scene | undefined,
+    config: VehicleConfig = defaultVehicleConfig,
+    options: { readonly sleepEnabled?: boolean; readonly ccdEnabled?: boolean } = {},
+  ) {
+    validateVehicleConfig(config);
+    this.world = world;
+    this.sleepEnabled = options.sleepEnabled ?? true;
+    this.config = config;
+    this.state = zeroChassisState();
+    this.motionState = zeroVehicleMotionState();
+    this.wheelStates = config.wheels.map(() => zeroWheelState());
+
+    const b = config.body;
+    const hw = b.width / 2;
+    const hh = b.height / 2;
+    const hl = b.length / 2;
+
+    const bodyDesc = RAPIER.RigidBodyDesc.dynamic()
+      .setTranslation(b.spawnPosition.x, b.spawnPosition.y, b.spawnPosition.z)
+      .setRotation(b.spawnRotation)
+      // CCD (continuous collision detection) keeps the chassis from tunneling
+      // through the ground at high speed. Predictive soft-CCD is not used —
+      // it only helps thin objects and costs broadphase time.
+      .setCcdEnabled(options.ccdEnabled ?? true)
+      // Sleep is enabled from the physics config. When awake at rest the car
+      // would freeze mid-drive, so step() re-arms the body on any input.
+      .setCanSleep(this.sleepEnabled);
+    this.body = world.createRigidBody(bodyDesc);
+    this.body.setLinearDamping(b.linearDamping);
+    this.body.setAngularDamping(b.angularDamping);
+
+    const colliderDesc = RAPIER.ColliderDesc.cuboid(hw, hh, hl);
+    colliderDesc.setFriction(b.friction);
+    colliderDesc.setRestitution(b.restitution);
+    colliderDesc.setCollisionGroups(
+      interactionGroups(CollisionGroups.VEHICLE, CollisionGroups.WORLD),
+    );
+    const principalAngularInertia = {
+      x: (b.massKg * (b.height * b.height + b.length * b.length)) / 12,
+      y: (b.massKg * (b.width * b.width + b.length * b.length)) / 12,
+      z: (b.massKg * (b.width * b.width + b.height * b.height)) / 12,
+    };
+    colliderDesc.setMassProperties(b.massKg, b.centerOfMassOffset, principalAngularInertia, {
+      x: 0,
+      y: 0,
+      z: 0,
+      w: 1,
+    });
+    world.createCollider(colliderDesc, this.body);
+
+    if (scene) {
+      const visualRoot = new TransformNode('vehicleVisualRoot', scene);
+      const visualRotation = new Quaternion();
+      visualRoot.rotationQuaternion = visualRotation;
+      this.mesh = MeshBuilder.CreateBox(
+        'chassis',
+        { width: b.width, height: b.height, depth: b.length },
+        scene,
+      );
+      const mat = new StandardMaterial('chassisMat', scene);
+      mat.diffuseColor = new Color3(0.35, 0.3, 0.25);
+      mat.specularColor = new Color3(0.25, 0.25, 0.28);
+      mat.specularPower = 24;
+      this.mesh.material = mat;
+      this.mesh.parent = visualRoot;
+      this.mesh.position.setAll(0);
+      this.mesh.rotationQuaternion = new Quaternion();
+
+      this.visualRoot = visualRoot;
+      this.visualTransform = { position: visualRoot.position, rotation: visualRotation };
+      this.sync = new PhysicsRenderSynchronizer(visualRoot);
+      this.sync.reset(b.spawnPosition, b.spawnRotation);
+    } else {
+      this.mesh = null;
+      this.visualRoot = null;
+      this.visualTransform = {
+        position: { ...b.spawnPosition },
+        rotation: { ...b.spawnRotation },
+      };
+      this.sync = null;
+    }
+
+    // Reusable ray buffers: wheel rays are cast 4x per fixed step, up to
+    // maxSubSteps times per frame, so per-ray allocation adds real garbage
+    // pressure. These are mutated in place and safe because
+    // castRayAndGetNormal returns synchronously.
+    const rayOrigin = new RAPIER.Vector3(0, 0, 0);
+    const rayDirection = new RAPIER.Vector3(0, 0, 0);
+    const ray = new RAPIER.Ray(rayOrigin, rayDirection);
+
+    this.rayFn = (origin, direction, maxToi): ReturnType<RaycastFn> => {
+      rayOrigin.x = origin.x;
+      rayOrigin.y = origin.y;
+      rayOrigin.z = origin.z;
+      rayDirection.x = direction.x;
+      rayDirection.y = direction.y;
+      rayDirection.z = direction.z;
+      const hit = this.world.castRayAndGetNormal(
+        ray,
+        maxToi,
+        true,
+        undefined,
+        // Only the world (ground + roads) is hit by suspension rays. The
+        // query acts as a VEHICLE member whose filter is WORLD: a VEHICLE
+        // chassis collider is not in the WORLD membership, so it is never hit
+        // (filterExcludeRigidBody is belt-and-braces).
+        interactionGroups(CollisionGroups.VEHICLE, CollisionGroups.WORLD),
+        undefined,
+        this.body,
+      );
+      if (!hit) return { hit: false, timeOfImpact: maxToi, normal: UP };
+      const n = hit.normal;
+      return {
+        hit: true,
+        timeOfImpact: hit.timeOfImpact,
+        normal: { x: n.x, y: n.y, z: n.z },
+      };
+    };
+  }
+
+  getBody(): RAPIER.RigidBody {
+    return this.body;
+  }
+
+  getMesh(): Mesh | null {
+    return this.mesh;
+  }
+
+  getVisualRoot(): TransformNode | null {
+    return this.visualRoot;
+  }
+
+  getVisualTransform(): { position: Vec3; rotation: Quat } {
+    return this.visualTransform;
+  }
+
+  getState(): ChassisStateData {
+    return this.state;
+  }
+
+  getMotionState(): VehicleMotionState {
+    return this.motionState;
+  }
+
+  getWheelStates(): readonly WheelStateData[] {
+    return this.wheelStates;
+  }
+
+  /**
+   * Runs one vehicle physics step. Called once per fixed tick, before the
+   * world steps, so the forces are integrated by the engine.
+   *
+   * Forces are explicitly reset before applying new ones because this
+   * rapier build persists applied forces across steps.
+   *
+   * @param dt fixed simulation timestep, used for time-based control transitions.
+   */
+  step(input: VehicleInputState, dt: number): void {
+    // A sleeping chassis would ignore suspension forces and freeze mid-drive.
+    // Wake it as soon as the player gives any input so it always responds.
+    if (this.sleepEnabled && (input.throttle !== 0 || input.brake !== 0 || input.steering !== 0 || input.handbrake)) {
+      this.body.wakeUp();
+    }
+    this.body.resetForces(true);
+    this.body.resetTorques(true);
+
+    const t = this.body.translation();
+    const r = this.body.rotation();
+    const lv = this.body.linvel();
+    const av = this.body.angvel();
+    const com = this.body.worldCom();
+
+    const position: Vec3 = { x: t.x, y: t.y, z: t.z };
+    const rotation = { x: r.x, y: r.y, z: r.z, w: r.w };
+    const linvel: Vec3 = { x: lv.x, y: lv.y, z: lv.z };
+    const angvel: Vec3 = { x: av.x, y: av.y, z: av.z };
+
+    const basis = computeLocalVectors(rotation);
+    const forward = basis.forward;
+    const right = basis.right;
+    const up = basis.up;
+    const down = { x: -up.x, y: -up.y, z: -up.z };
+
+    const forwardSpeed = dot(linvel, forward);
+    const lateralSpeed = dot(linvel, right);
+    const cfg = this.config;
+    const wheels = cfg.wheels;
+
+    const nDriven = wheels.reduce((n, w) => n + (w.driven ? 1 : 0), 0);
+    const nHandbrake = wheels.reduce((n, w) => n + (w.handbrake ? 1 : 0), 0);
+    const nFront = wheels.reduce((n, w) => n + (w.anchor.z > 0 ? 1 : 0), 0);
+    const nRear = wheels.length - nFront;
+    const zMax = Math.max(...wheels.map((w) => w.anchor.z));
+    const zMin = Math.min(...wheels.map((w) => w.anchor.z));
+    const wheelbase = Math.max(zMax - zMin, 0.01);
+
+    const throttle =
+      input.throttle > 0 && forwardSpeed < cfg.maxForwardSpeed
+        ? (cfg.engineForce * input.throttle) / Math.max(nDriven, 1)
+        : 0;
+
+    // Brake / reverse transition. While moving forward faster than
+    // `reverseEngageSpeed` the service brake is applied. Below that speed
+    // we enter a transition zone: the car stops being braked but does not
+    // reverse until the brake has been held at rest for
+    // `reverseEngageDelay` seconds, so a quick S tap never flips the car
+    // into reverse mid-braking.
+    const brakingForward = input.brake > 0 && forwardSpeed > cfg.reverseEngageSpeed;
+    const inTransition =
+      input.brake > 0 &&
+      forwardSpeed <= cfg.reverseEngageSpeed &&
+      forwardSpeed > -cfg.maxReverseSpeed;
+    this.brakeHoldTime = inTransition ? this.brakeHoldTime + dt : 0;
+    const reversing = inTransition && this.brakeHoldTime >= cfg.reverseEngageDelay;
+    const reverse = reversing ? (-cfg.reverseForce * input.brake) / Math.max(nDriven, 1) : 0;
+    const handbrakeLock = cfg.handbrakeForce / Math.max(nHandbrake, 1);
+
+    // Aero drag + optional downforce at the centre of mass.
+    const speed = Math.hypot(linvel.x, linvel.y, linvel.z);
+    const drag = scaleVec(linvel, -cfg.aerodynamicDragCoefficient * speed);
+    this.body.addForce({ x: drag.x, y: drag.y, z: drag.z }, true);
+    if (cfg.downforceCoefficient > 0) {
+      const downforce = cfg.downforceCoefficient * speed * speed;
+      this.body.addForce(
+        { x: -up.x * downforce, y: -up.y * downforce, z: -up.z * downforce },
+        true,
+      );
+    }
+
+    // Soft yaw stabiliser (bicycle model): damps any yaw rate above the
+    // kinematic rate the steering requests. Mild and configurable; it
+    // reduces nervousness without blocking intentional drift.
+    const steerAngle = computeSteerAngle(
+      input.steering,
+      cfg.maxSteerAngle,
+      cfg.highSpeedSteerAngle,
+      forwardSpeed,
+      cfg.steerReductionSpeed,
+    );
+    const yawRate = dot(angvel, up);
+    const expectedYawRate = (forwardSpeed * Math.tan(steerAngle)) / wheelbase;
+    const yawExcess = yawRate - expectedYawRate;
+    const yawTorque = clamp(
+      -cfg.yawDampingTorque * yawExcess,
+      -cfg.maxYawAssistTorque,
+      cfg.maxYawAssistTorque,
+    );
+    if (Math.abs(yawTorque) > 1e-6) {
+      this.body.addTorque({ x: up.x * yawTorque, y: up.y * yawTorque, z: up.z * yawTorque }, true);
+    }
+
+    for (let i = 0; i < wheels.length; i++) {
+      const wheel = wheels[i]!;
+      const isFront = wheel.anchor.z > 0;
+
+      const anchorLocal = transformLocalToWorld(wheel.anchor, rotation);
+      const anchorWorld = addVec(anchorLocal, position);
+
+      const wheelSteerAngle = wheel.steered ? steerAngle : 0;
+
+      const ray: WheelRaycastOutput = castWheelRay(
+        {
+          anchorWorld,
+          down,
+          restLength: wheel.suspensionRestLength,
+          travel: wheel.suspensionTravel,
+          radius: wheel.radius,
+        },
+        this.rayFn,
+      );
+
+      const normal = ray.contact && dot(ray.normal, UP) < 0 ? scaleVec(ray.normal, -1) : ray.normal;
+
+      // Steered wheels rotate their own forward/lateral axes around the
+      // body up axis; this is what actually turns the vehicle.
+      const steerCos = Math.cos(wheelSteerAngle);
+      const steerSin = Math.sin(wheelSteerAngle);
+      const wheelForward = {
+        x: forward.x * steerCos + right.x * steerSin,
+        y: forward.y * steerCos + right.y * steerSin,
+        z: forward.z * steerCos + right.z * steerSin,
+      };
+      const wheelRight = {
+        x: -forward.x * steerSin + right.x * steerCos,
+        y: -forward.y * steerSin + right.y * steerCos,
+        z: -forward.z * steerSin + right.z * steerCos,
+      };
+
+      const anchorOffset = {
+        x: anchorWorld.x - com.x,
+        y: anchorWorld.y - com.y,
+        z: anchorWorld.z - com.z,
+      };
+      const anchorVel = pointVelocity(linvel, angvel, anchorOffset);
+      const compressionVelocity = dot(anchorVel, down);
+      const suspensionForce = Math.min(
+        Math.max(
+          computeSuspensionForce(
+            {
+              springStrength: wheel.springStrength,
+              dampingCompression: wheel.dampingCompression,
+              dampingRelaxation: wheel.dampingRelaxation,
+            },
+            ray.compression,
+            compressionVelocity,
+            wheel.suspensionTravel,
+          ),
+          0,
+        ),
+        cfg.maxSuspensionForce,
+      );
+
+      const contactOffset = {
+        x: ray.contactPoint.x - com.x,
+        y: ray.contactPoint.y - com.y,
+        z: ray.contactPoint.z - com.z,
+      };
+      const contactVel = ray.contact ? pointVelocity(linvel, angvel, contactOffset) : anchorVel;
+      const wheelForwardSpeed = dot(contactVel, wheelForward);
+      const wheelLateralSpeed = dot(contactVel, wheelRight);
+
+      let desiredLong = 0;
+      if (wheel.driven) desiredLong += throttle + reverse;
+      if (brakingForward) {
+        // Brake bias: front axle gets `brakeBiasFront` of the total force,
+        // the rear gets the rest, so braking pitches less and the tail
+        // does not lift as much.
+        const bias = isFront ? cfg.brakeBiasFront : 1 - cfg.brakeBiasFront;
+        const axleCount = isFront ? nFront : nRear;
+        desiredLong -= (cfg.brakeForce * input.brake * bias) / Math.max(axleCount, 1);
+      }
+      if (input.handbrake && wheel.handbrake && Math.abs(forwardSpeed) > 0.3) {
+        desiredLong -= Math.sign(forwardSpeed) * handbrakeLock;
+      }
+
+      let lateralGrip = wheel.lateralGrip;
+      if (input.handbrake && wheel.handbrake) {
+        lateralGrip *= cfg.handbrakeGripMultiplier;
+      }
+
+      const tyre = computeTireForces(
+        {
+          longitudinalGrip: wheel.longitudinalGrip,
+          lateralGrip,
+          frictionMultiplier: wheel.frictionMultiplier,
+          lateralStiffness: cfg.lateralStiffness,
+        },
+        {
+          load: suspensionForce,
+          longitudinalForce: desiredLong,
+          forwardSpeed: wheelForwardSpeed,
+          lateralVelocity: wheelLateralSpeed,
+        },
+      );
+
+      // Rolling resistance only opposes actual rolling motion: it ramps in
+      // over the first m/s and vanishes at rest, otherwise the car creeps
+      // backward while stationary.
+      const rollScale = clamp(wheelForwardSpeed / 1, -1, 1);
+      const rolling = scaleVec(
+        wheelForward,
+        -wheel.rollingResistance * suspensionForce * rollScale,
+      );
+      const wheelForce = {
+        x:
+          normal.x * suspensionForce +
+          wheelForward.x * tyre.longitudinal +
+          wheelRight.x * tyre.lateral +
+          rolling.x,
+        y:
+          normal.y * suspensionForce +
+          wheelForward.y * tyre.longitudinal +
+          wheelRight.y * tyre.lateral +
+          rolling.y,
+        z:
+          normal.z * suspensionForce +
+          wheelForward.z * tyre.longitudinal +
+          wheelRight.z * tyre.lateral +
+          rolling.z,
+      };
+
+      if (ray.contact && suspensionForce > 0) {
+        this.body.addForceAtPoint(wheelForce, ray.contactPoint, true);
+      }
+
+      // ── Telemetry ──
+      this.wheelStates[i] = {
+        worldAnchor: anchorWorld,
+        worldContact: ray.contactPoint,
+        worldNormal: normal,
+        compression: ray.compression,
+        load: suspensionForce,
+        contact: ray.contact,
+        steerAngle: wheelSteerAngle,
+        longitudinalSlip: tyre.longitudinalSlip,
+        longitudinalForce: tyre.longitudinal,
+        lateralForce: tyre.lateral,
+        forwardSpeed: wheelForwardSpeed,
+        lateralSpeed: wheelLateralSpeed,
+      };
+    }
+
+    // Soft angular-velocity cap: prevents violent flips and spins while
+    // leaving normal driving rotation untouched.
+    const angSpeed = Math.hypot(angvel.x, angvel.y, angvel.z);
+    if (angSpeed > cfg.maxAngularSpeed) {
+      const scale = cfg.maxAngularSpeed / angSpeed;
+      this.body.setAngvel({ x: angvel.x * scale, y: angvel.y * scale, z: angvel.z * scale }, true);
+    }
+
+    const groundedWheelCount = this.wheelStates.reduce(
+      (count, wheel) => count + (wheel.contact ? 1 : 0),
+      0,
+    );
+    const averageSuspensionCompression =
+      this.wheelStates.reduce((sum, wheel) => sum + wheel.compression, 0) /
+      Math.max(this.wheelStates.length, 1);
+    const longitudinalAcceleration =
+      Number.isFinite(dt) && dt > 0 ? (forwardSpeed - this.motionState.forwardSpeed) / dt : 0;
+    const direction =
+      forwardSpeed > DIRECTION_NEUTRAL_SPEED
+        ? 'forward'
+        : forwardSpeed < -DIRECTION_NEUTRAL_SPEED
+          ? 'reverse'
+          : 'neutral';
+
+    this.motionState = {
+      speedMetersPerSecond: speed,
+      speedKilometersPerHour: speed * 3.6,
+      forwardSpeed,
+      lateralSpeed,
+      longitudinalAcceleration: Number.isFinite(longitudinalAcceleration)
+        ? longitudinalAcceleration
+        : 0,
+      steeringAngle: steerAngle,
+      averageSuspensionCompression,
+      groundedWheelCount,
+      handbrake: input.handbrake,
+      direction,
+    };
+  }
+
+  captureAfterStep(): void {
+    this.sync?.capturePrevious();
+
+    const t = this.body.translation();
+    const r = this.body.rotation();
+    _v3.set(t.x, t.y, t.z);
+    _q.set(r.x, r.y, r.z, r.w);
+    this.sync?.captureCurrent(_v3, _q);
+
+    const lv = this.body.linvel();
+    const av = this.body.angvel();
+    const b = this.config.body;
+    const grounded = this.wheelStates.some((w) => w.contact);
+
+    const upsideDown = isUpsideDown({ x: r.x, y: r.y, z: r.z, w: r.w }, b.upsideDownThreshold);
+
+    this.state = {
+      position: { x: t.x, y: t.y, z: t.z },
+      rotation: { x: r.x, y: r.y, z: r.z, w: r.w },
+      linearVelocity: { x: lv.x, y: lv.y, z: lv.z },
+      angularVelocity: { x: av.x, y: av.y, z: av.z },
+      grounded,
+      upsideDown,
+      sleeping: this.body.isSleeping(),
+    };
+
+    if (!this.visualRoot) {
+      this.visualTransform.position.x = t.x;
+      this.visualTransform.position.y = t.y;
+      this.visualTransform.position.z = t.z;
+      this.visualTransform.rotation.x = r.x;
+      this.visualTransform.rotation.y = r.y;
+      this.visualTransform.rotation.z = r.z;
+      this.visualTransform.rotation.w = r.w;
+    }
+  }
+
+  applyInterpolation(alpha: number): void {
+    this.sync?.applyInterpolation(alpha);
+  }
+
+  reset(): void {
+    const sp = this.config.body.spawnPosition;
+    const sr = this.config.body.spawnRotation;
+    this.body.setTranslation({ x: sp.x, y: sp.y, z: sp.z }, true);
+    this.body.setRotation(sr, true);
+    this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    this.body.wakeUp();
+    this.sync?.reset(sp, sr);
+    if (!this.visualRoot) {
+      this.visualTransform.position.x = sp.x;
+      this.visualTransform.position.y = sp.y;
+      this.visualTransform.position.z = sp.z;
+      this.visualTransform.rotation.x = sr.x;
+      this.visualTransform.rotation.y = sr.y;
+      this.visualTransform.rotation.z = sr.z;
+      this.visualTransform.rotation.w = sr.w;
+    }
+    this.brakeHoldTime = 0;
+    this.motionState = zeroVehicleMotionState();
+    for (let i = 0; i < this.wheelStates.length; i++) {
+      this.wheelStates[i] = zeroWheelState();
+    }
+  }
+
+  dispose(): void {
+    this.sync?.dispose();
+    this.mesh?.dispose();
+    this.visualRoot?.dispose();
+    this.world.removeRigidBody(this.body);
+  }
+}

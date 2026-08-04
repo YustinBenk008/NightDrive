@@ -1,0 +1,634 @@
+/* Loading screen */
+#loading-screen {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+  z-index: 1000;
+}
+
+.loading-content {
+  text-align: center;
+  color: #e0c070;
+}
+
+.loading-content h1 {
+  font-size: 2.5rem;
+  letter-spacing: 0.3em;
+  margin-bottom: 2rem;
+}
+
+.loading-spinner {
+  width: 40px;
+  height: 40px;
+  margin: 0 auto 1rem;
+  border: 3px solid #333;
+  border-top-color: #e0c070;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.loading-status {
+  font-size: 0.9rem;
+  color: #999;
+}
+
+/* Error screen */
+#error-screen {
+  position: fixed;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: #0a0a0a;
+  z-index: 2000;
+}
+
+.error-content {
+  text-align: center;
+  color: #c04040;
+  max-width: 500px;
+  padding: 2rem;
+}
+
+.error-content h1 {
+  font-size: 2rem;
+  letter-spacing: 0.3em;
+  color: #e0c070;
+  margin-bottom: 1rem;
+}
+
+.error-content h2 {
+  font-size: 1.2rem;
+  margin-bottom: 1rem;
+}
+
+.error-message {
+  font-family: monospace;
+  font-size: 0.85rem;
+  color: #cc6666;
+  margin-bottom: 1.5rem;
+  word-break: break-all;
+}
+
+.error-hint {
+  font-size: 0.85rem;
+  color: #777;
+  margin-bottom: 1.5rem;
+}
+
+.error-reload {
+  padding: 0.6rem 2rem;
+  background: #333;
+  color: #ccc;
+  border: 1px solid #555;
+  cursor: pointer;
+  font-size: 1rem;
+  border-radius: 4px;
+}
+
+.error-reload:hover {
+  background: #444;
+}
+
+/* Debug panel */
+#debug-panel {
+  position: fixed;
+  top: 8px;
+  right: 8px;
+  background: rgba(0, 0, 0, 0.85);
+  color: #0f0;
+  font-family: monospace;
+  font-size: 0.75rem;
+  padding: 8px 12px;
+  border: 1px solid #333;
+  border-radius: 4px;
+  min-width: 200px;
+  z-index: 1000;
+  pointer-events: auto;
+}
+
+.debug-header {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  border-bottom: 1px solid #333;
+  padding-bottom: 2px;
+}
+
+.debug-close {
+  background: none;
+  border: none;
+  color: #f00;
+  cursor: pointer;
+  font-size: 1rem;
+  pointer-events: auto;
+}
+
+.debug-body table {
+  width: 100%;
+}
+
+.debug-body td {
+  padding: 1px 4px;
+  white-space: nowrap;
+}
+
+.debug-body td:first-child {
+  color: #888;
+}
+
+/* Canvas */
+#game-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  outline: none;
+}
+
+/* Camera controls overlay */
+#camera-controls {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  z-index: 900;
+  text-align: center;
+  pointer-events: none;
+}
+
+.camera-prompt {
+  background: rgba(0, 0, 0, 0.85);
+  border: 1px solid #444;
+  border-left: 3px solid #e0c070;
+  border-radius: 6px;
+  color: #e0c070;
+  padding: 8px 18px;
+  font-size: 0.9rem;
+  letter-spacing: 0.05em;
+  pointer-events: none;
+  animation: camera-prompt-pulse 2.4s ease-in-out infinite;
+}
+
+@keyframes camera-prompt-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.camera-toggles {
+  display: flex;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.camera-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(0, 0, 0, 0.85);
+  color: #ccc;
+  border: 1px solid #333;
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+  font-size: 0.75rem;
+  pointer-events: auto;
+}
+
+.camera-toggle:hover {
+  border-color: #555;
+  background: rgba(20, 20, 20, 0.9);
+}
+
+.camera-toggle.is-active {
+  border-color: #e0c070;
+  color: #e0c070;
+}
+
+.camera-toggle-state {
+  font-family: monospace;
+  font-size: 0.7rem;
+  color: #888;
+}
+
+.camera-toggle.is-active .camera-toggle-state {
+  color: #e0c070;
+}
+
+.camera-hints {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 14px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  color: #777;
+  font-size: 0.7rem;
+  pointer-events: none;
+}
+
+.camera-hints li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.camera-hints kbd {
+  background: #1e1e28;
+  border: 1px solid #444;
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  color: #cdd6f4;
+  font-family: monospace;
+  padding: 1px 6px;
+  font-size: 0.7rem;
+}
+
+.camera-error {
+  background: rgba(40, 10, 10, 0.9);
+  border: 1px solid #c04040;
+  border-radius: 6px;
+  color: #cc6666;
+  padding: 6px 14px;
+  font-size: 0.75rem;
+  pointer-events: none;
+}
+
+/* ------------------------------------------------------------------ */
+/* HUD (Catppuccin Mocha)                                             */
+/* ------------------------------------------------------------------ */
+#hud {
+  position: fixed;
+  top: 14px;
+  left: 14px;
+  z-index: 950;
+  pointer-events: none;
+}
+
+.hud-root {
+  background: rgba(17, 17, 27, 0.72);
+  border: 1px solid #45475a;
+  border-left: 3px solid #f38ba8;
+  border-radius: 8px;
+  padding: 10px 14px;
+  color: #cdd6f4;
+  min-width: 150px;
+  backdrop-filter: blur(6px);
+}
+
+.hud-speed {
+  font-size: 1.5rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+}
+
+.hud-speed-value {
+  font-family: monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-speed-unit {
+  font-size: 0.7rem;
+  color: #a6adc8;
+  margin-left: 4px;
+}
+
+.hud-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.hud-row-sub {
+  align-items: center;
+  margin-top: 8px;
+  border-top: 1px solid #313244;
+  padding-top: 8px;
+}
+
+.hud-gear,
+.hud-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: #1e1e2e;
+  border: 1px solid #45475a;
+  color: #a6adc8;
+  font-family: monospace;
+  font-size: 0.72rem;
+}
+
+.hud-gear.is-active,
+.hud-pill.is-active {
+  border-color: #f9e2af;
+  color: #f9e2af;
+}
+
+.hud-pill.is-off {
+  border-color: #313244;
+  color: #585b70;
+}
+
+.hud-mute {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: #1e1e2e;
+  border: 1px solid #45475a;
+  border-radius: 6px;
+  color: #cdd6f4;
+  font-size: 0.72rem;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.hud-mute:hover {
+  border-color: #f38ba8;
+}
+
+.hud-mute.is-active {
+  border-color: #a6e3a1;
+  color: #a6e3a1;
+}
+
+/* ------------------------------------------------------------------ */
+/* Audio unlock screen                                                */
+/* ------------------------------------------------------------------ */
+#audio-unlock {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1100;
+  background: rgba(17, 17, 27, 0.55);
+  pointer-events: auto;
+}
+
+.audio-unlock-card {
+  text-align: center;
+  background: #11111b;
+  border: 1px solid #45475a;
+  border-radius: 12px;
+  padding: 32px 44px;
+  max-width: 460px;
+  box-shadow: 0 0 40px rgba(243, 139, 168, 0.08);
+}
+
+.audio-unlock-title {
+  color: #f38ba8;
+  font-size: 1.4rem;
+  letter-spacing: 0.12em;
+  margin-bottom: 10px;
+}
+
+.audio-unlock-subtitle {
+  color: #a6adc8;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  margin-bottom: 22px;
+}
+
+.audio-unlock-button {
+  display: inline-block;
+  padding: 12px 40px;
+  background: #1e1e2e;
+  color: #cdd6f4;
+  border: 1px solid #f38ba8;
+  border-radius: 8px;
+  font-size: 1rem;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.audio-unlock-button:hover {
+  background: #313244;
+  border-color: #f38ba8;
+}
+
+.audio-unlock-note {
+  margin-top: 14px;
+  color: #f9e2af;
+  font-size: 0.78rem;
+}
+
+/* ------------------------------------------------------------------ */
+/* Subtitles                                                          */
+/* ------------------------------------------------------------------ */
+#subtitles {
+  position: fixed;
+  left: 50%;
+  bottom: 84px;
+  transform: translateX(-50%);
+  z-index: 960;
+  pointer-events: none;
+  max-width: 80vw;
+}
+
+.subtitle-inner {
+  background: rgba(17, 17, 27, 0.78);
+  border: 1px solid #45475a;
+  border-radius: 8px;
+  padding: 8px 16px;
+  color: #cdd6f4;
+  font-size: 1rem;
+  line-height: 1.45;
+  text-align: center;
+  backdrop-filter: blur(4px);
+}
+
+.subtitle-speaker {
+  color: #f38ba8;
+  font-weight: 600;
+  margin-right: 8px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Audio settings                                                     */
+/* ------------------------------------------------------------------ */
+#audio-settings {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  z-index: 970;
+  pointer-events: none;
+}
+
+.audio-settings-panel {
+  background: rgba(17, 17, 27, 0.82);
+  border: 1px solid #45475a;
+  border-radius: 8px;
+  padding: 14px 16px;
+  color: #cdd6f4;
+  min-width: 240px;
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+}
+
+.audio-settings-title {
+  font-size: 0.82rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #f9e2af;
+  margin-bottom: 10px;
+  border-bottom: 1px solid #313244;
+  padding-bottom: 6px;
+}
+
+.audio-settings-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.audio-settings-label {
+  flex: 1;
+  font-size: 0.78rem;
+  color: #a6adc8;
+}
+
+.audio-settings-step {
+  width: 24px;
+  height: 24px;
+  border: 1px solid #45475a;
+  border-radius: 6px;
+  background: #1e1e2e;
+  color: #cdd6f4;
+  font-size: 0.9rem;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.audio-settings-step:hover {
+  border-color: #89b4fa;
+}
+
+.audio-settings-value {
+  font-family: monospace;
+  font-size: 0.72rem;
+  color: #a6e3a1;
+  min-width: 38px;
+  text-align: right;
+}
+
+.audio-settings-mute {
+  padding: 3px 8px;
+  font-size: 0.68rem;
+  background: #1e1e2e;
+  border: 1px solid #45475a;
+  border-radius: 6px;
+  color: #cdd6f4;
+  cursor: pointer;
+}
+
+.audio-settings-mute.is-active {
+  border-color: #a6e3a1;
+  color: #a6e3a1;
+}
+
+.audio-settings-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+  border-top: 1px solid #313244;
+  padding-top: 8px;
+}
+
+.audio-settings-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+  color: #a6adc8;
+  cursor: pointer;
+}
+
+.audio-settings-check input {
+  accent-color: #89b4fa;
+}
+
+/* ------------------------------------------------------------------ */
+/* Audio debug metrics                                                */
+/* ------------------------------------------------------------------ */
+#audio-debug {
+  position: fixed;
+  top: 14px;
+  left: 14px;
+  z-index: 980;
+  pointer-events: none;
+}
+
+.audio-debug-panel {
+  background: rgba(17, 17, 27, 0.85);
+  border: 1px solid #585b70;
+  border-left: 3px solid #89b4fa;
+  border-radius: 8px;
+  color: #cdd6f4;
+  font-family: monospace;
+  font-size: 0.72rem;
+  padding: 10px 12px;
+  min-width: 230px;
+  pointer-events: auto;
+  backdrop-filter: blur(6px);
+}
+
+.audio-debug-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+  border-bottom: 1px solid #313244;
+  padding-bottom: 4px;
+}
+
+.audio-debug-title {
+  color: #89b4fa;
+  letter-spacing: 0.08em;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+}
+
+.audio-debug-state {
+  color: #a6adc8;
+}
+
+.audio-debug-state.is-running {
+  color: #a6e3a1;
+}
+
+.audio-debug-body td {
+  padding: 1px 4px;
+  white-space: nowrap;
+}
+
+.audio-debug-body td:first-child {
+  color: #585b70;
+}

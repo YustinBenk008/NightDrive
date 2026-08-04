@@ -1,0 +1,27 @@
+# NightDrive — Development Roadmap
+
+## Completed
+
+- Phase 0: Project setup, TypeScript strict, ESLint, Prettier, Vitest
+- Phase 1: Babylon.js 3D scene, WebGPU/WebGL fallback, night scene, debug camera, debug panel, loading/error screens, Playwright E2E
+- Phase 2: Rapier 3D physics, fixed timestep, ground/road colliders, chassis rigid body, gravity, collision detection, visual sync with interpolation, reset mechanical, upside-down detection, physics debug renderer (wireframe colliders), visibility change handling, extended debug telemetry (physics steps, accumulator, chassis position, velocity, grounded/upsideDown state)
+- Phase 3: Vehicle controller — raycast wheels with suspension, tire model (friction ellipse + lateral slip), engine force, steering with speed reduction, brakes/reverse, handbrake, smoothed input, chase camera, wheel visuals + contact debug (F3), extended telemetry (speed, wheels, steer), 52 new unit tests (97 total) and driving E2E tests
+- Phase 4: First-person driver camera (pointer-lock head look, secondary motion, deterministic vibration, mode transitions), placeholder late-1980s cabin (16 named anchors, charcoal/amber palette), steering wheel, speedometer, estimated tachometer, indicators, accessibility controls (reduced motion, vibration toggle), camera controls overlay, 300 total unit tests, E2E camera tests. Camera orientation convention validated: world-space forward is +z (no 180° flip).
+- Phase 5: Audio, HUD, and subtitles — Babylon AudioEngineV2 adapter behind a `GameAudioEngine` contract, layered engine audio (idle/low/mid/high/load cross-fade + playback-rate RPM), road/wind/tire/collision sounds, night ambience + spatial power-line hum, WebAudio listener synchronized to the +Z driver forward, autoplay unlock screen, master mute + F6 debug/settings panels, minimal HUD overlay, demo subtitle track, procedural WAV generator, 412 total unit tests and 34 E2E tests.
+
+## In Progress
+
+None.
+
+## Next
+
+- Phase 6: Procedural road generator — Bézier-based road segments, tile-based streaming, dynamic ground plane, deterministic seed-based L-system generation (see `docs/superpowers/specs/2026-08-03-procedural-road-generator-design.md` and `docs/superpowers/plans/2026-08-03-procedural-road-generator-implementation.md`)
+- Phase 7: Gameplay loop — deliveries/timer, distance scoring, game-over, save system
+
+## Blocked
+
+None.
+
+## Discarded
+
+None.
