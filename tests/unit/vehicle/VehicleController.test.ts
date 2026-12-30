@@ -91,15 +91,18 @@ describe('VehicleController (physics scenarios)', () => {
     expect(controller.getMotionState().speedKilometersPerHour).toBeCloseTo(36, 6);
   });
 
-  it('should expose processed steering and handbrake state from the fixed step', () => {
+  it('should expose processed steering and Ackermann front wheel angles from the fixed step', () => {
     const controller = makeController(makeWorld(false));
 
     controller.step({ ...IDLE, steering: 0.5, handbrake: true }, DT);
 
     const motion = controller.getMotionState();
-    const frontWheel = controller.getWheelStates().find((wheel) => wheel.steerAngle !== 0);
-    expect(frontWheel).toBeDefined();
-    expect(motion.steeringAngle).toBeCloseTo(frontWheel!.steerAngle, 6);
+    const wheels = controller.getWheelStates();
+    const frontLeft = wheels[0]!;
+    const frontRight = wheels[1]!;
+    expect(frontLeft.steerAngle).toBeGreaterThan(0);
+    expect(frontRight.steerAngle).toBeGreaterThan(motion.steeringAngle);
+    expect(frontLeft.steerAngle).toBeLessThan(motion.steeringAngle);
     expect(motion.handbrake).toBe(true);
   });
 

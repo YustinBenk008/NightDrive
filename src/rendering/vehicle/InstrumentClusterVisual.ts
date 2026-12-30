@@ -8,6 +8,7 @@ import type { IDisposable } from '@/rendering/lifecycle/DisposableStore';
 import type { CabinAnchorRegistry } from '@/rendering/vehicle/CabinAnchorPoints';
 
 import type { VehicleMotionState } from '@/vehicle/VehicleMotionState';
+import { moveTowardExp } from '@/camera/CameraMath';
 import { speedometerNeedleAngle } from '@/rendering/vehicle/InstrumentMath';
 
 /** Configuration for the instrument cluster visuals. */
@@ -28,6 +29,9 @@ export interface InstrumentClusterMaterials {
 /** Angular sweep for the tachometer needle, matching speedometer convention. */
 const TACH_MAX_SWEEP_RAD = (5 * Math.PI) / 6;
 
+/** Exponential damping rate for analog gauge needles (1/s). */
+const NEEDLE_SMOOTHING = 12;
+
 /**
  * Visual representation of the instrument cluster: speedometer gauge,
  * tachometer gauge, and status indicators (headlights, handbrake, direction).
@@ -46,6 +50,8 @@ export class InstrumentClusterVisual implements IDisposable {
   private readonly handbrakeIndicator: Mesh;
   private readonly directionIndicator: Mesh;
   private readonly config: InstrumentClusterConfig;
+  private currentSpeedAngle = 0;
+  private currentTachAngle = 0;
 
   constructor(
     scene: Scene,
@@ -55,6 +61,7 @@ export class InstrumentClusterVisual implements IDisposable {
   ) {
     this.config = config;
     this.root = new TransformNode('instrumentCluster_root', scene);
+    this.root.parent = anchors.root;
 
     // ── Speedometer gauge face ──
     const speedAnchor = anchors.get('speedometer');
@@ -212,23 +219,35 @@ export class InstrumentClusterVisual implements IDisposable {
    * @param estimatedRpm - Estimated RPM from EstimatedEngineSpeedSource.
    * @param dt          - Delta time in seconds.
    */
-  update(motion: VehicleMotionState, estimatedRpm: number, _dt: number): void {
-    // Speedometer needle rotation.
-    const speedAngle = speedometerNeedleAngle(
+  update(motion: VehicleMotionState, estimatedRpm: number, dt: number): void {
+    // Speedometer needle rotation (exponentially smoothed).
+    const targetSpeedAngle = speedometerNeedleAngle(
       motion.speedKilometersPerHour,
       this.config.speedometer,
     );
-    this.speedNeedle.rotation.z = -speedAngle; // negative for correct sweep direction
+    this.currentSpeedAngle = moveTowardExp(
+      this.currentSpeedAngle,
+      targetSpeedAngle,
+      NEEDLE_SMOOTHING,
+      dt,
+    );
+    this.speedNeedle.rotation.z = -this.currentSpeedAngle; // negative for correct sweep direction
 
-    // Tachometer needle rotation.
+    // Tachometer needle rotation (exponentially smoothed).
     const tachRange = this.config.tachometer.maxRpm - this.config.tachometer.minRpm;
     const tachClamped = Math.min(
       Math.max(estimatedRpm, this.config.tachometer.minRpm),
       this.config.tachometer.maxRpm,
     );
     const tachT = tachRange > 0 ? (tachClamped - this.config.tachometer.minRpm) / tachRange : 0;
-    const tachAngle = tachT * TACH_MAX_SWEEP_RAD;
-    this.tachNeedle.rotation.z = -tachAngle;
+    const targetTachAngle = tachT * TACH_MAX_SWEEP_RAD;
+    this.currentTachAngle = moveTowardExp(
+      this.currentTachAngle,
+      targetTachAngle,
+      NEEDLE_SMOOTHING,
+      dt,
+    );
+    this.tachNeedle.rotation.z = -this.currentTachAngle;
 
     // Handbrake indicator — visible when handbrake is engaged.
     this.handbrakeIndicator.setEnabled(motion.handbrake);

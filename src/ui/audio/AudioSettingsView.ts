@@ -52,8 +52,16 @@ const BUS_LABELS: Record<SettingsBusId, string> = {
 export class AudioSettingsView {
   private readonly container: HTMLElement;
   private readonly callbacks: AudioSettingsViewCallbacks;
+  private readonly masterMuteInput: HTMLInputElement;
+  private readonly subtitlesInput: HTMLInputElement;
+  private readonly busElements = new Map<
+    SettingsBusId,
+    { volumeEl: HTMLElement; muteEl: HTMLElement }
+  >();
+  private readonly cleanups: Array<() => void> = [];
   private visible = false;
   private lastState: AudioSettingsViewState | null = null;
+  private previousSerialized = '';
 
   constructor(container: HTMLElement, callbacks: AudioSettingsViewCallbacks) {
     this.container = container;
@@ -88,22 +96,41 @@ export class AudioSettingsView {
       </div>
     `;
 
-    const masterMute = this.requireElement<HTMLInputElement>('[data-role="master-mute"]');
-    const subtitles = this.requireElement<HTMLInputElement>('[data-role="subtitles"]');
-    masterMute.addEventListener('change', (): void => this.callbacks.onToggleMasterMuted());
-    subtitles.addEventListener('change', (): void => this.callbacks.onToggleSubtitles());
+    this.masterMuteInput = this.requireElement<HTMLInputElement>('[data-role="master-mute"]');
+    this.subtitlesInput = this.requireElement<HTMLInputElement>('[data-role="subtitles"]');
+    const onMasterMute = (): void => this.callbacks.onToggleMasterMuted();
+    const onSubtitles = (): void => this.callbacks.onToggleSubtitles();
+    this.masterMuteInput.addEventListener('change', onMasterMute);
+    this.subtitlesInput.addEventListener('change', onSubtitles);
+    this.cleanups.push(
+      () => this.masterMuteInput.removeEventListener('change', onMasterMute),
+      () => this.subtitlesInput.removeEventListener('change', onSubtitles),
+    );
 
     for (const busId of EXPOSED_BUSES) {
       const down = this.requireElement<HTMLElement>(`[data-bus="${busId}"] [data-step="down"]`);
       const up = this.requireElement<HTMLElement>(`[data-bus="${busId}"] [data-step="up"]`);
       const mute = this.requireElement<HTMLElement>(`[data-bus="${busId}"] [data-role="mute"]`);
-      down.addEventListener('click', (): void => {
+      const volumeEl = this.requireElement<HTMLElement>(
+        `[data-bus="${busId}"] [data-role="volume"]`,
+      );
+      this.busElements.set(busId, { volumeEl, muteEl: mute });
+
+      const onDown = (): void => {
         this.callbacks.onSetBusVolume(busId, (this.lastState?.busVolumes[busId] ?? 1) - 0.1);
-      });
-      up.addEventListener('click', (): void => {
+      };
+      const onUp = (): void => {
         this.callbacks.onSetBusVolume(busId, (this.lastState?.busVolumes[busId] ?? 1) + 0.1);
-      });
-      mute.addEventListener('click', (): void => this.callbacks.onToggleBusMuted(busId));
+      };
+      const onMute = (): void => this.callbacks.onToggleBusMuted(busId);
+      down.addEventListener('click', onDown);
+      up.addEventListener('click', onUp);
+      mute.addEventListener('click', onMute);
+      this.cleanups.push(
+        () => down.removeEventListener('click', onDown),
+        () => up.removeEventListener('click', onUp),
+        () => mute.removeEventListener('click', onMute),
+      );
     }
 
     this.render({
@@ -116,10 +143,16 @@ export class AudioSettingsView {
   }
 
   update(state: AudioSettingsViewState): void {
+    this.lastState = state;
     if (state.visible !== this.visible) {
       this.visible = state.visible;
       this.container.style.display = state.visible ? 'flex' : 'none';
     }
+    if (!state.visible) return;
+
+    const serialized = this.serialize(state);
+    if (serialized === this.previousSerialized) return;
+    this.previousSerialized = serialized;
     this.render(state);
   }
 
@@ -127,30 +160,42 @@ export class AudioSettingsView {
     return this.visible;
   }
 
+  dispose(): void {
+    for (const cleanup of this.cleanups) {
+      cleanup();
+    }
+    this.cleanups.length = 0;
+    this.busElements.clear();
+    this.visible = false;
+    this.previousSerialized = '';
+    this.container.style.display = 'none';
+    this.container.innerHTML = '';
+  }
+
+  private serialize(state: AudioSettingsViewState): string {
+    const parts: string[] = [state.masterMuted ? '1' : '0', state.subtitlesEnabled ? '1' : '0'];
+    for (const busId of EXPOSED_BUSES) {
+      const pct = Math.round((state.busVolumes[busId] ?? 0) * 100);
+      const muted = state.busMuted[busId] ? '1' : '0';
+      parts.push(`${busId}:${pct}:${muted}`);
+    }
+    return parts.join('|');
+  }
+
   private render(state: AudioSettingsViewState): void {
     this.lastState = state;
-    const masterMute = this.requireElement<HTMLInputElement>('[data-role="master-mute"]');
-    const subtitles = this.requireElement<HTMLInputElement>('[data-role="subtitles"]');
-    masterMute.checked = state.masterMuted;
-    subtitles.checked = state.subtitlesEnabled;
+    this.masterMuteInput.checked = state.masterMuted;
+    this.subtitlesInput.checked = state.subtitlesEnabled;
 
     for (const busId of EXPOSED_BUSES) {
+      const els = this.busElements.get(busId);
+      if (!els) continue;
       const volume = state.busVolumes[busId];
       const muted = state.busMuted[busId];
-      const valueEl = this.container.querySelector<HTMLElement>(
-        `[data-bus="${busId}"] [data-role="volume"]`,
-      );
-      const muteEl = this.container.querySelector<HTMLElement>(
-        `[data-bus="${busId}"] [data-role="mute"]`,
-      );
-      if (valueEl) {
-        valueEl.textContent = `${Math.round((volume ?? 0) * 100)}%`;
-      }
-      if (muteEl) {
-        const pressed = muted ?? false;
-        muteEl.setAttribute('aria-pressed', pressed ? 'true' : 'false');
-        muteEl.classList.toggle('is-active', pressed);
-      }
+      els.volumeEl.textContent = `${Math.round((volume ?? 0) * 100)}%`;
+      const pressed = muted ?? false;
+      els.muteEl.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+      els.muteEl.classList.toggle('is-active', pressed);
     }
   }
 

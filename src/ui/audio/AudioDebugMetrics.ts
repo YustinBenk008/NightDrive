@@ -14,6 +14,8 @@ export interface AudioDebugMetricsState {
  */
 export class AudioDebugMetrics {
   private readonly container: HTMLElement;
+  private readonly stateEl: HTMLElement | null;
+  private readonly rowsEl: HTMLElement | null;
   private visible = false;
   private previousSerialized = '';
 
@@ -31,6 +33,8 @@ export class AudioDebugMetrics {
         </table>
       </div>
     `;
+    this.stateEl = this.container.querySelector<HTMLElement>('[data-role="state"]');
+    this.rowsEl = this.container.querySelector<HTMLElement>('[data-role="rows"]');
     this.render({
       state: 'uninitialized',
       visible: false,
@@ -43,13 +47,15 @@ export class AudioDebugMetrics {
   }
 
   update(state: AudioDebugMetricsState): void {
-    const serialized = this.serialize(state);
-    if (serialized === this.previousSerialized) return;
-    this.previousSerialized = serialized;
     if (state.visible !== this.visible) {
       this.visible = state.visible;
       this.container.style.display = state.visible ? 'block' : 'none';
     }
+    if (!state.visible) return;
+
+    const serialized = this.serialize(state);
+    if (serialized === this.previousSerialized) return;
+    this.previousSerialized = serialized;
     this.render(state);
   }
 
@@ -57,8 +63,15 @@ export class AudioDebugMetrics {
     return this.visible;
   }
 
+  dispose(): void {
+    this.visible = false;
+    this.previousSerialized = '';
+    this.container.style.display = 'none';
+    this.container.innerHTML = '';
+  }
+
   private serialize(state: AudioDebugMetricsState): string {
-    const parts: string[] = [state.state, state.unlocked ? '1' : '0'];
+    const parts: string[] = [state.visible ? '1' : '0', state.state, state.unlocked ? '1' : '0'];
     parts.push(
       `${state.listenerForward.x.toFixed(3)}|${state.listenerForward.y.toFixed(3)}|${state.listenerForward.z.toFixed(3)}`,
     );
@@ -69,8 +82,8 @@ export class AudioDebugMetrics {
   }
 
   private render(state: AudioDebugMetricsState): void {
-    const stateEl = this.container.querySelector<HTMLElement>('[data-role="state"]');
-    const rowsEl = this.container.querySelector<HTMLElement>('[data-role="rows"]');
+    const stateEl = this.stateEl;
+    const rowsEl = this.rowsEl;
     if (!stateEl || !rowsEl) return;
 
     stateEl.textContent = state.state;

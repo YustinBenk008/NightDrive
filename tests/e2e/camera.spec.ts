@@ -60,7 +60,7 @@ test.describe('NightDrive camera modes', () => {
     expect(errors.filter((e: string) => !e.includes('WebGPU'))).toHaveLength(0);
   });
 
-  test('should toggle reduced motion with M key', async ({ page }) => {
+  test('should toggle reduced motion with B key', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (err) => {
       errors.push(err.message);
@@ -73,15 +73,15 @@ test.describe('NightDrive camera modes', () => {
       .poll(async () => readMetric(page, 'cam_reducedMotion')(), { timeout: 10000 })
       .toBe('false');
 
-    // Press M to enable reduced motion
-    await page.keyboard.press('m');
+    // Press B to enable reduced motion
+    await page.keyboard.press('b');
 
     await expect
       .poll(async () => readMetric(page, 'cam_reducedMotion')(), { timeout: 10000 })
       .toBe('true');
 
-    // Press M again to disable
-    await page.keyboard.press('m');
+    // Press B again to disable
+    await page.keyboard.press('b');
 
     await expect
       .poll(async () => readMetric(page, 'cam_reducedMotion')(), { timeout: 10000 })
@@ -266,9 +266,9 @@ test.describe('NightDrive camera modes', () => {
     await page.waitForTimeout(200);
     await page.keyboard.press('c'); // chase → driver
     await page.waitForTimeout(200);
-    await page.keyboard.press('m'); // toggle reduced motion
+    await page.keyboard.press('b'); // toggle reduced motion
     await page.waitForTimeout(200);
-    await page.keyboard.press('m'); // toggle back
+    await page.keyboard.press('b'); // toggle back
     await page.waitForTimeout(200);
     await page.keyboard.press('n'); // toggle vibration
     await page.waitForTimeout(200);
@@ -311,12 +311,12 @@ test.describe('NightDrive camera modes', () => {
       .toBe('driver');
 
     // Toggle reduced motion on and off
-    await page.keyboard.press('m');
+    await page.keyboard.press('b');
     await expect
       .poll(async () => readMetric(page, 'cam_reducedMotion')(), { timeout: 10000 })
       .toBe('true');
 
-    await page.keyboard.press('m');
+    await page.keyboard.press('b');
     await expect
       .poll(async () => readMetric(page, 'cam_reducedMotion')(), { timeout: 10000 })
       .toBe('false');

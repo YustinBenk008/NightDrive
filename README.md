@@ -54,13 +54,15 @@ pnpm install
 | C      | Toggle driver / chase camera                |
 | V      | Recenter view (driver mode)                 |
 | R      | Reset vehicle                               |
-| M      | Toggle reduced motion (accessibility)       |
+| B      | Toggle reduced motion (accessibility)       |
 | N      | Toggle procedural vibration (accessibility) |
+| M      | Toggle master audio mute                    |
 | F1     | Toggle debug panel                          |
 | F2     | Toggle physics wireframe                    |
 | F3     | Toggle wheel contact debug                  |
 | F4     | Toggle debug camera _[dev only]_            |
 | F5     | Toggle cabin anchor debug _[dev only]_      |
+| F6     | Toggle audio debug & settings _[dev only]_  |
 | Escape | Release pointer lock                        |
 
 **Pointer lock**: In driver mode, click the canvas to capture the mouse and look
@@ -103,17 +105,16 @@ src/
 - [x] Layered engine audio (idle/low/mid/high/load cross-fade + playback-rate RPM)
 - [x] Road noise and wind (speed-driven), tire screech and collision one-shots
 - [x] Night ambience loop + spatial power-line hum with synchronized WebAudio listener (+Z forward)
-- [x] Autoplay-gesture unlock screen, master mute (M in dev), F6 audio debug/settings panels
+- [x] Autoplay-gesture unlock screen, master mute (`M`), F6 audio debug/settings panels
 - [x] Minimal HUD overlay (speed, gear, status pills, audio mute/locked)
 - [x] Subtitles (demo track) with a settings toggle
 - [x] Procedural 16-bit mono 22.05 kHz WAV generator + asset validation (`pnpm gen:audio`, `pnpm assets:validate`)
-- [x] 110 new unit tests (412 total) + 16 audio E2E tests (34 E2E total)
 - [x] Listener conversion validated: camera +Z forward maps to WebAudio forward exactly
 
 **Phase 4 — First-Person Driver Camera & Placeholder Cabin** _(complete)_
 
 - [x] First-person driver camera with pointer-lock head look
-- [x] Chase camera (C toggle) with configurable offset
+- [x] Chase camera (C toggle) with configurable local offset
 - [x] Debug free camera (F4, dev only)
 - [x] Secondary motion (acceleration pitch, braking pitch, curve roll, vertical)
 - [x] Deterministic camera vibration (seeded sine per axis)
@@ -121,22 +122,20 @@ src/
 - [x] 16 named cabin anchors for future props
 - [x] Working steering wheel (processed steering angle)
 - [x] Speedometer, estimated tachometer, status indicators
-- [x] Accessibility controls (M: reduced motion, N: vibration toggle)
+- [x] Accessibility controls (B: reduced motion, N: vibration toggle; persisted in `localStorage`)
 - [x] Camera controls overlay (V recenter, mode indicator)
-- [x] 300 unit tests + E2E camera mode tests
 - [x] Camera orientation convention fixed: world forward is +z, no 180° flip
 
 **Phase 3 — Drivable Vehicle** _(complete)_
 
 - [x] Raycast wheel suspension (spring + damper)
 - [x] Tire model with friction ellipse + lateral slip
-- [x] Engine force, steering, brakes, reverse, handbrake
+- [x] Engine force with high-speed torque taper, Ackermann steering, brakes, reverse, handbrake
 - [x] Smoothed input (response/return speeds)
 - [x] Chase camera (C toggle)
 - [x] Wheel visuals + contact-point debug (F3)
 - [x] Reset (R) and upside-down recovery
-- [x] Telemetry in debug panel (speed, wheels, steer)
-- [x] 97 unit tests + 3 Playwright E2E tests
+- [x] Telemetry in debug panel (speed, wheels, steer, grip utilization)
 
 **Phase 2 — Rapier and Chassis** _(complete)_
 
@@ -155,7 +154,8 @@ src/
 
 ## Next
 
-**Phase 6 — Gameplay loop**: _Night runner mechanics, deliveries/timer, distance scoring, game-over screen, save system_
+- **Phase 6 — Procedural Road Generator**: _Bézier-based road segments, tile-based streaming, dynamic ground plane, deterministic seed generation_ (see `docs/superpowers/specs/2026-08-03-procedural-road-generator-design.md`)
+- **Phase 7 — Gameplay Loop**: _Night runner mechanics, deliveries/timer, distance scoring, game-over screen, save system_
 
 ## Known Issues
 
@@ -163,5 +163,5 @@ src/
 - Playwright E2E may require `--no-sandbox` in certain CI environments
 - Provisional wheel visuals (cylinders); full meshes pending
 - Placeholder cabin geometry — all meshes will be replaced by Blender art
-- No audio, no mirrors, no final textures
+- Procedural placeholder audio (WAV), no mirrors, no final textures
 - Tachometer is estimated (no real engine RPM source yet)

@@ -295,6 +295,17 @@ export class GameApplication {
       metrics['driveF'] = `${Math.round(driveF)} N`;
       metrics['brakeF'] = `${Math.round(brakeF)} N`;
       metrics['latF'] = `${Math.round(latF)} N`;
+
+      let peakGripUsage = 0;
+      wheels.forEach((w, i) => {
+        const wCfg = defaultVehicleConfig.wheels[i];
+        if (!w.contact || !wCfg || w.load <= 1e-3) return;
+        const maxLat = Math.max(w.load * wCfg.lateralGrip * wCfg.frictionMultiplier, 1e-3);
+        const latRatio = Math.abs(w.lateralForce) / maxLat;
+        const usage = Math.min(Math.hypot(w.longitudinalSlip, latRatio), 1);
+        if (usage > peakGripUsage) peakGripUsage = usage;
+      });
+      metrics['gripUse'] = `${Math.round(peakGripUsage * 100)}%`;
     }
     if (pr) {
       metrics['physSteps'] = String(pr.stepsExecuted);

@@ -33,10 +33,6 @@ function makeWorld(withGround: boolean): RAPIER.World {
   return world;
 }
 
-function worldFor(): RAPIER.World {
-  return new RAPIER.World({ x: 0, y: -9.81, z: 0 });
-}
-
 describe('VehicleController physics policy (Lote 3)', () => {
   beforeAll(ensureRapier);
 
@@ -68,21 +64,29 @@ describe('VehicleController physics policy (Lote 3)', () => {
     }
   });
 
-  it('sets canSleep on the chassis only when sleepEnabled is true (3.4)', () => {
-    const sleeper = new VehicleController(worldFor(), undefined, defaultVehicleConfig, {
+  it('allows automatic sleeping only when sleepEnabled is true (3.4)', () => {
+    const sleeperWorld = new RAPIER.World({ x: 0, y: 0, z: 0 });
+    const keeperWorld = new RAPIER.World({ x: 0, y: 0, z: 0 });
+    const sleeper = new VehicleController(sleeperWorld, undefined, defaultVehicleConfig, {
       sleepEnabled: true,
       ccdEnabled: false,
     });
-    const keeper = new VehicleController(worldFor(), undefined, defaultVehicleConfig, {
+    const keeper = new VehicleController(keeperWorld, undefined, defaultVehicleConfig, {
       sleepEnabled: false,
       ccdEnabled: false,
     });
     try {
-      expect(sleeper.getBody().canSleep).toBe(true);
-      expect(keeper.getBody().canSleep).toBe(false);
+      for (let i = 0; i < 180; i++) {
+        sleeperWorld.step();
+        keeperWorld.step();
+      }
+      expect(sleeper.getBody().isSleeping()).toBe(true);
+      expect(keeper.getBody().isSleeping()).toBe(false);
     } finally {
       sleeper.dispose();
       keeper.dispose();
+      sleeperWorld.free();
+      keeperWorld.free();
     }
   });
 

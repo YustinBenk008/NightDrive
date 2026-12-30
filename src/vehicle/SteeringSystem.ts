@@ -22,3 +22,29 @@ export function computeSteerAngle(
   const effective = maxSteerAngle + (highSpeedSteerAngle - maxSteerAngle) * reduction;
   return steeringInput * effective;
 }
+
+/**
+ * Computes the Ackermann steer angle for an individual front wheel so the
+ * inside wheel turns slightly sharper than the outside wheel, reducing scrub
+ * and understeer in tight corners.
+ *
+ * Convention: +x is right, +z is forward, positive `centerAngle` turns right.
+ */
+export function computeAckermannWheelAngle(
+  centerAngle: number,
+  wheelAnchorX: number,
+  wheelbase: number,
+  trackWidth: number,
+): number {
+  const absAngle = Math.abs(centerAngle);
+  if (absAngle < 1e-5 || wheelbase <= 0 || trackWidth <= 0 || Math.abs(wheelAnchorX) < 1e-5) {
+    return centerAngle;
+  }
+
+  const turnSign = Math.sign(centerAngle);
+  const turnRadius = wheelbase / Math.tan(absAngle);
+  const halfTrack = trackWidth / 2;
+  const isInner = Math.sign(wheelAnchorX) === turnSign;
+  const wheelRadius = isInner ? Math.max(turnRadius - halfTrack, 0.25) : turnRadius + halfTrack;
+  return turnSign * Math.atan(wheelbase / wheelRadius);
+}

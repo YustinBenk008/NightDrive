@@ -174,11 +174,11 @@ export class CameraInputManager {
       case 'KeyV':
         this.pulses.recenter = true;
         break;
-      case 'KeyM':
+      case 'KeyB':
         this.pulses.toggleReducedMotion = true;
-        if (this.isDevelopment) {
-          this.pulses.toggleAudioMute = true;
-        }
+        break;
+      case 'KeyM':
+        this.pulses.toggleAudioMute = true;
         break;
       case 'KeyN':
         this.pulses.toggleVibration = true;

@@ -28,6 +28,9 @@ export class HudView {
   private readonly lights: HTMLElement;
   private readonly audioLocked: HTMLElement;
   private readonly muteButton: HTMLButtonElement;
+  private readonly onMuteClick = (): void => {
+    this.callbacks.onToggleAudioLock();
+  };
   private previousSerialized: string | null = null;
   private renderCount = 0;
 
@@ -59,9 +62,7 @@ export class HudView {
     this.audioLocked = this.requireElement('[data-role="audio-locked"]');
     this.muteButton = this.requireElement<HTMLButtonElement>('[data-action="toggle-audio"]');
 
-    this.muteButton.addEventListener('click', (): void => {
-      this.callbacks.onToggleAudioLock();
-    });
+    this.muteButton.addEventListener('click', this.onMuteClick);
 
     this.update(EMPTY_SNAPSHOT);
   }
@@ -76,6 +77,12 @@ export class HudView {
 
   getRenderCount(): number {
     return this.renderCount;
+  }
+
+  dispose(): void {
+    this.muteButton.removeEventListener('click', this.onMuteClick);
+    this.previousSerialized = null;
+    this.container.innerHTML = '';
   }
 
   private render(snapshot: HudSnapshot): void {

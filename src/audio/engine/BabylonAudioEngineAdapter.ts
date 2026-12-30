@@ -183,6 +183,19 @@ function toSpatialOptions(spatial: GameSpatialOptions): {
   };
 }
 
+const BUS_PARENTS: Partial<Record<AudioBusId, AudioBusId>> = {
+  engine: 'master',
+  vehicle: 'master',
+  environment: 'master',
+  narrative: 'master',
+  supernatural: 'master',
+  music: 'master',
+  ui: 'master',
+  tires: 'vehicle',
+  road: 'vehicle',
+  collisions: 'vehicle',
+};
+
 export class BabylonAudioEngineAdapter implements GameAudioEngine {
   private engine: AudioEngineV2 | null = null;
   private readonly rawBuses = new Map<AudioBusId, AudioBus>();
@@ -203,6 +216,9 @@ export class BabylonAudioEngineAdapter implements GameAudioEngine {
     const engine = await CreateAudioEngineAsync({ disableDefaultUI: true });
     this.engine = engine;
 
+    // Create buses first, then connect the parent-child routing graph
+    // (tires/road/collisions -> vehicle -> master -> engine.mainBus) so
+    // master and vehicle volume sliders scale every child bus audibly.
     const created = await Promise.all(this.busesToCreate.map((id) => engine.createBusAsync(id)));
     for (let i = 0; i < this.busesToCreate.length; i++) {
       const id = this.busesToCreate[i];
@@ -210,6 +226,15 @@ export class BabylonAudioEngineAdapter implements GameAudioEngine {
       if (id !== undefined && bus !== undefined) {
         this.rawBuses.set(id, bus);
         this.buses.set(id, new BabylonGameAudioBus(id, bus));
+      }
+    }
+
+    for (const [id, bus] of this.rawBuses) {
+      const parentId = BUS_PARENTS[id];
+      if (!parentId) continue;
+      const parentBus = this.rawBuses.get(parentId);
+      if (parentBus) {
+        bus.outBus = parentBus;
       }
     }
   }

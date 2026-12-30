@@ -3,6 +3,7 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
+import { Quaternion } from '@babylonjs/core/Maths/math.vector';
 import type { Scene } from '@babylonjs/core/scene';
 import type { IDisposable } from '@/rendering/lifecycle/DisposableStore';
 
@@ -10,8 +11,8 @@ import type { IDisposable } from '@/rendering/lifecycle/DisposableStore';
  * Renders every physics collider as a wireframe box.
  *
  * Meshes are pooled in a cache keyed by the Rapier collider handle: a mesh is
- * created only when a new collider appears, reused (position/scaling updated)
- * while it exists, and hidden (retained for reuse) when the collider
+ * created only when a new collider appears, reused (position/rotation/scaling
+ * updated) while it exists, and hidden (retained for reuse) when the collider
  * disappears. A single shared material is used for every box, created once on
  * the first `update()`, so nothing is allocated or disposed per frame.
  */
@@ -70,12 +71,19 @@ export class PhysicsDebugRenderer implements IDisposable {
       let box = this.cache.get(handle);
       if (!box) {
         box = MeshBuilder.CreateBox(`dbg_${handle}`, { size: 1 }, scene);
+        box.rotationQuaternion = new Quaternion();
         box.material = isSensor ? sensorMat : bodyMat;
         this.cache.set(handle, box);
       }
 
       const t = parent.translation();
+      const r = parent.rotation();
       box.position.set(t.x, t.y, t.z);
+      if (!box.rotationQuaternion) {
+        box.rotationQuaternion = new Quaternion(r.x, r.y, r.z, r.w);
+      } else {
+        box.rotationQuaternion.set(r.x, r.y, r.z, r.w);
+      }
       box.scaling.set(he.x * 2, he.y * 2, he.z * 2);
       box.material = isSensor ? sensorMat : bodyMat;
       box.isVisible = true;

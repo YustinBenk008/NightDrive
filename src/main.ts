@@ -1,5 +1,6 @@
 import { GameApplication } from '@/app/GameApplication';
 import type { GameAppOptions } from '@/app/GameApplication';
+import { ErrorScreen } from '@/ui/ErrorScreen';
 import '@/ui/styles.css';
 
 function getRequiredElement<T extends HTMLElement>(id: string): T {
@@ -48,8 +49,7 @@ async function bootstrap(): Promise<void> {
     app.dispose();
     const msg = error instanceof Error ? error.message : String(error);
     console.error('[NightDrive] Bootstrap failed:', msg);
-    errorEl.style.display = 'flex';
-    errorEl.innerHTML = `<div class="error-content"><h1>NightDrive</h1><h2>Initialization failed</h2><p class="error-message">${msg}</p></div>`;
+    new ErrorScreen(errorEl).show(msg);
     throw error;
   }
 }

@@ -220,6 +220,19 @@ describe('VehiclePresentation — update order', () => {
     expect(callArgs[3]).toBe(FRAME_DT);
     expect(callArgs[4]).toBe(3.5);
   });
+
+  it('converts vehicle steeringAngle from radians to degrees for SteeringWheelVisual', () => {
+    const deps = createFakeDeps();
+    deps.vehicle.getMotionState = (): VehicleMotionState => motionState({ steeringAngle: 0.5 });
+    const presentation = new VehiclePresentation(deps as unknown as VehiclePresentationDeps);
+
+    presentation.update(FAKE_PHYS_RESULT, FRAME_DT, 0, 0);
+
+    expect(deps.steeringWheel.update).toHaveBeenCalledTimes(1);
+    const [angleDeg, dt] = deps.steeringWheel.update.mock.calls[0] as [number, number];
+    expect(angleDeg).toBeCloseTo((0.5 * 180) / Math.PI, 5);
+    expect(dt).toBe(FRAME_DT);
+  });
 });
 
 describe('VehiclePresentation — cabin visibility', () => {

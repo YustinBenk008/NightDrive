@@ -17,12 +17,12 @@ import { InstrumentClusterVisual } from '@/rendering/vehicle/InstrumentClusterVi
 import { DefaultEstimatedEngineSpeed } from '@/rendering/vehicle/EstimatedEngineSpeedSource';
 import { CameraInputManager } from '@/camera/CameraInputManager';
 import { CameraManager } from '@/camera/CameraManager';
+import type { CameraStorageLike } from '@/camera/CameraManager';
 import { DriverCameraController } from '@/camera/DriverCameraController';
 import { ChaseCameraController } from '@/camera/ChaseCameraController';
 import { DebugCameraController } from '@/rendering/camera/DebugCameraController';
 import { CameraControlsOverlay } from '@/ui/CameraControlsOverlay';
 import { CabinDebugRenderer } from '@/debug/CabinDebugRenderer';
-import { createCabinMaterials } from '@/rendering/vehicle/CabinMaterials';
 
 /* ------------------------------------------------------------------ */
 /* Minimal interfaces for dependency injection (testability)          */
@@ -119,6 +119,7 @@ export interface VehiclePresentationDeps {
   readonly overlay: OverlayLike | null;
   readonly cameraManager: CameraManagerLike;
   readonly cabinDebug: CabinDebugRendererLike;
+  readonly debugCamera?: { dispose(): void };
 }
 
 /* ------------------------------------------------------------------ */
@@ -130,6 +131,8 @@ export interface VehiclePresentationConfig {
   readonly cabin: CabinConfig;
   readonly camera: DriverCameraConfig;
 }
+
+const RAD_TO_DEG = 180 / Math.PI;
 
 /* ------------------------------------------------------------------ */
 /* Presentation class                                                 */
@@ -192,8 +195,8 @@ export class VehiclePresentation {
     const motion = d.vehicle.getMotionState();
     d.cabinVisual.update(motion, undefined, dt);
 
-    // 5. Update steering wheel
-    d.steeringWheel.update(motion.steeringAngle, dt);
+    // 5. Update steering wheel (physics emits radians; steering wheel math expects degrees)
+    d.steeringWheel.update(motion.steeringAngle * RAD_TO_DEG, dt);
 
     // 6. Update instrument cluster
     const rpm = d.engineSpeedSource.getEstimatedRpm(motion, throttle);
@@ -277,13 +280,22 @@ export class VehiclePresentation {
 
     const d = this.deps;
     d.wheelVisuals.dispose();
-    d.cabinVisual.dispose();
     d.steeringWheel.dispose();
     d.instrumentCluster.dispose();
+    d.cabinVisual.dispose();
     d.cameraInputManager.dispose();
     d.overlay?.dispose();
     d.cameraManager.dispose();
+    d.debugCamera?.dispose();
     d.cabinDebug.dispose();
+  }
+}
+
+function getSafeBrowserStorage(): CameraStorageLike | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
   }
 }
 
@@ -309,11 +321,11 @@ export function createVehiclePresentation(
     vehicle.getVisualTransform(),
   );
 
-  // Cabin
+  // Cabin (owns the shared material set)
   const cabinVisual = new VehicleCabinVisual(scene, vehicleRoot, config.cabin, wheelVisuals);
+  const materials = cabinVisual.materialSet;
 
-  // Instruments
-  const materials = createCabinMaterials(scene, config.cabin.palette);
+  // Instruments (reuse cabin materials instead of duplicating them)
   const steeringWheel = new SteeringWheelVisual(
     scene,
     cabinVisual.anchors.get('steeringWheel'),
@@ -341,17 +353,20 @@ export function createVehiclePresentation(
   const driverController = new DriverCameraController(scene, config.camera);
   const chaseController = new ChaseCameraController(driverController.getCamera(), config.camera);
   const debugController = new DebugCameraController(scene);
+  const storage = getSafeBrowserStorage();
   const managerOptions: {
     inputManager: CameraInputManager;
     canvas: HTMLElement;
     driverController: DriverCameraController;
     chaseController: ChaseCameraController;
     isDevelopment?: boolean;
+    storage?: CameraStorageLike | null;
   } = {
     inputManager: cameraInputManager,
     canvas,
     driverController,
     chaseController,
+    storage,
   };
   if (isDevelopment !== undefined) {
     managerOptions.isDevelopment = isDevelopment;
@@ -363,7 +378,7 @@ export function createVehiclePresentation(
   if (cameraControlsContainer) {
     const rawOverlay = new CameraControlsOverlay(cameraControlsContainer, {
       onToggleReducedMotion: (): void => {
-        /* handled by CameraInputManager M key */
+        /* handled by CameraInputManager B key */
       },
       onToggleVibration: (): void => {
         /* handled by CameraInputManager N key */
@@ -391,5 +406,6 @@ export function createVehiclePresentation(
     overlay,
     cameraManager,
     cabinDebug,
+    debugCamera: debugController,
   });
 }

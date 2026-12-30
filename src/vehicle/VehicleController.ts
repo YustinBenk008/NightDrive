@@ -26,7 +26,7 @@ import { castWheelRay } from './WheelRaycastSystem';
 import type { WheelRaycastOutput, RaycastFn } from './WheelRaycastSystem';
 import { CollisionGroups, interactionGroups } from '@/physics/collision/CollisionGroups';
 import { computeSuspensionForce } from './SuspensionSystem';
-import { computeSteerAngle } from './SteeringSystem';
+import { computeSteerAngle, computeAckermannWheelAngle } from './SteeringSystem';
 import { computeTireForces } from './TireForceSystem';
 import type { WheelStateData } from './WheelState';
 import { zeroWheelState } from './WheelState';
@@ -39,6 +39,25 @@ const _v3 = new Vector3();
 const _q = new Quaternion();
 const UP: Vec3 = { x: 0, y: 1, z: 0 };
 const DIRECTION_NEUTRAL_SPEED = 0.1;
+/** Fraction of maxForwardSpeed above which drive torque smoothly tapers to 0. */
+const TORQUE_TAPER_START_RATIO = 0.75;
+/** Multiplier applied to yaw stabilization while the handbrake is held. */
+const HANDBRAKE_YAW_ASSIST_SCALE = 0.25;
+
+/**
+ * Smooth high-speed torque taper: full drive force up to 75% of max speed,
+ * then a smooth quadratic roll-off to 0 at `maxForwardSpeed` so the vehicle
+ * never hits an abrupt wall when topping out.
+ */
+export function computeEngineDriveFactor(forwardSpeed: number, maxForwardSpeed: number): number {
+  if (!Number.isFinite(maxForwardSpeed) || maxForwardSpeed <= 0) return 0;
+  if (forwardSpeed >= maxForwardSpeed) return 0;
+  const taperStart = maxForwardSpeed * TORQUE_TAPER_START_RATIO;
+  if (forwardSpeed <= taperStart) return 1;
+  const t = clamp((forwardSpeed - taperStart) / (maxForwardSpeed - taperStart), 0, 1);
+  const remaining = 1 - t;
+  return remaining * remaining;
+}
 
 /**
  * Raycast-based 4-wheel vehicle controller.
@@ -234,7 +253,10 @@ export class VehicleController implements IDisposable {
   step(input: VehicleInputState, dt: number): void {
     // A sleeping chassis would ignore suspension forces and freeze mid-drive.
     // Wake it as soon as the player gives any input so it always responds.
-    if (this.sleepEnabled && (input.throttle !== 0 || input.brake !== 0 || input.steering !== 0 || input.handbrake)) {
+    if (
+      this.sleepEnabled &&
+      (input.throttle !== 0 || input.brake !== 0 || input.steering !== 0 || input.handbrake)
+    ) {
       this.body.wakeUp();
     }
     this.body.resetForces(true);
@@ -269,11 +291,14 @@ export class VehicleController implements IDisposable {
     const zMax = Math.max(...wheels.map((w) => w.anchor.z));
     const zMin = Math.min(...wheels.map((w) => w.anchor.z));
     const wheelbase = Math.max(zMax - zMin, 0.01);
+    const xMax = Math.max(...wheels.map((w) => w.anchor.x));
+    const xMin = Math.min(...wheels.map((w) => w.anchor.x));
+    const trackWidth = Math.max(xMax - xMin, 0.01);
 
+    const driveFactor =
+      input.throttle > 0 ? computeEngineDriveFactor(forwardSpeed, cfg.maxForwardSpeed) : 0;
     const throttle =
-      input.throttle > 0 && forwardSpeed < cfg.maxForwardSpeed
-        ? (cfg.engineForce * input.throttle) / Math.max(nDriven, 1)
-        : 0;
+      driveFactor > 0 ? (cfg.engineForce * input.throttle * driveFactor) / Math.max(nDriven, 1) : 0;
 
     // Brake / reverse transition. While moving forward faster than
     // `reverseEngageSpeed` the service brake is applied. Below that speed
@@ -304,8 +329,8 @@ export class VehicleController implements IDisposable {
     }
 
     // Soft yaw stabiliser (bicycle model): damps any yaw rate above the
-    // kinematic rate the steering requests. Mild and configurable; it
-    // reduces nervousness without blocking intentional drift.
+    // kinematic rate the steering requests. Reduced while the handbrake is
+    // held so intentional oversteer / drifting is not fought by the damper.
     const steerAngle = computeSteerAngle(
       input.steering,
       cfg.maxSteerAngle,
@@ -313,13 +338,14 @@ export class VehicleController implements IDisposable {
       forwardSpeed,
       cfg.steerReductionSpeed,
     );
+    const yawAssistScale = input.handbrake ? HANDBRAKE_YAW_ASSIST_SCALE : 1;
     const yawRate = dot(angvel, up);
     const expectedYawRate = (forwardSpeed * Math.tan(steerAngle)) / wheelbase;
     const yawExcess = yawRate - expectedYawRate;
     const yawTorque = clamp(
-      -cfg.yawDampingTorque * yawExcess,
-      -cfg.maxYawAssistTorque,
-      cfg.maxYawAssistTorque,
+      -cfg.yawDampingTorque * yawAssistScale * yawExcess,
+      -cfg.maxYawAssistTorque * yawAssistScale,
+      cfg.maxYawAssistTorque * yawAssistScale,
     );
     if (Math.abs(yawTorque) > 1e-6) {
       this.body.addTorque({ x: up.x * yawTorque, y: up.y * yawTorque, z: up.z * yawTorque }, true);
@@ -332,7 +358,9 @@ export class VehicleController implements IDisposable {
       const anchorLocal = transformLocalToWorld(wheel.anchor, rotation);
       const anchorWorld = addVec(anchorLocal, position);
 
-      const wheelSteerAngle = wheel.steered ? steerAngle : 0;
+      const wheelSteerAngle = wheel.steered
+        ? computeAckermannWheelAngle(steerAngle, wheel.anchor.x, wheelbase, trackWidth)
+        : 0;
 
       const ray: WheelRaycastOutput = castWheelRay(
         {

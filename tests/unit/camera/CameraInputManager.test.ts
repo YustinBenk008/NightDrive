@@ -95,10 +95,12 @@ describe('CameraInputManager pointer-lock lifecycle', () => {
     move(3, -2);
     press('KeyC');
     press('KeyV');
+    press('KeyB');
     press('KeyM');
     press('KeyN');
     press('F4');
     press('F5');
+    press('F6');
 
     const first = manager.poll();
     expect(first.lookDeltaX).toBe(3);
@@ -106,9 +108,11 @@ describe('CameraInputManager pointer-lock lifecycle', () => {
     expect(first.cycleMode).toBe(true);
     expect(first.recenter).toBe(true);
     expect(first.toggleReducedMotion).toBe(true);
+    expect(first.toggleAudioMute).toBe(true);
     expect(first.toggleVibration).toBe(true);
     expect(first.toggleDebug).toBe(true);
     expect(first.toggleAnchorDebug).toBe(true);
+    expect(first.toggleAudioDebug).toBe(true);
 
     const second = manager.poll();
     expect(second.lookDeltaX).toBe(0);
@@ -116,9 +120,30 @@ describe('CameraInputManager pointer-lock lifecycle', () => {
     expect(second.cycleMode).toBe(false);
     expect(second.recenter).toBe(false);
     expect(second.toggleReducedMotion).toBe(false);
+    expect(second.toggleAudioMute).toBe(false);
     expect(second.toggleVibration).toBe(false);
     expect(second.toggleDebug).toBe(false);
     expect(second.toggleAnchorDebug).toBe(false);
+    expect(second.toggleAudioDebug).toBe(false);
+  });
+
+  it('keeps KeyM (audio mute) and KeyB (reduced motion) independent in dev and prod', () => {
+    const dev = createManager(true);
+    press('KeyM');
+    const devMute = dev.poll();
+    expect(devMute.toggleAudioMute).toBe(true);
+    expect(devMute.toggleReducedMotion).toBe(false);
+
+    const prod = createManager(false);
+    press('KeyM');
+    const prodMute = prod.poll();
+    expect(prodMute.toggleAudioMute).toBe(true);
+    expect(prodMute.toggleReducedMotion).toBe(false);
+
+    press('KeyB');
+    const prodMotion = prod.poll();
+    expect(prodMotion.toggleReducedMotion).toBe(true);
+    expect(prodMotion.toggleAudioMute).toBe(false);
   });
 
   it('ignores key repeat events', () => {
@@ -131,16 +156,20 @@ describe('CameraInputManager pointer-lock lifecycle', () => {
     const dev = createManager(true);
     press('F4');
     press('F5');
+    press('F6');
     const devState = dev.poll();
     expect(devState.toggleDebug).toBe(true);
     expect(devState.toggleAnchorDebug).toBe(true);
+    expect(devState.toggleAudioDebug).toBe(true);
 
     const prod = createManager(false);
     press('F4');
     press('F5');
+    press('F6');
     const prodState = prod.poll();
     expect(prodState.toggleDebug).toBe(false);
     expect(prodState.toggleAnchorDebug).toBe(false);
+    expect(prodState.toggleAudioDebug).toBe(false);
   });
 
   it('clears accumulated deltas on blur, visibility loss, and mode change', () => {

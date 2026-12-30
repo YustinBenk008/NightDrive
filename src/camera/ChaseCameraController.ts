@@ -4,6 +4,7 @@ import { dampingAlpha } from '@/camera/CameraMath';
 import type { CameraBaseTransform } from '@/camera/CameraTransformComposer';
 import type { DriverCameraConfig } from '@/config/cameraConfig';
 import type { IDisposable } from '@/rendering/lifecycle/DisposableStore';
+import { transformLocalToWorld } from '@/vehicle/VehicleMath';
 
 const _target = new Quaternion();
 
@@ -77,10 +78,14 @@ export class ChaseCameraController implements IDisposable {
       s.rotation.w = iw / len;
     }
 
+    const worldOffset = transformLocalToWorld(
+      { x: this.offsetX, y: this.offsetY, z: this.offsetZ },
+      s.rotation,
+    );
     this.camera.position.set(
-      s.position.x + this.offsetX,
-      s.position.y + this.offsetY,
-      s.position.z + this.offsetZ,
+      s.position.x + worldOffset.x,
+      s.position.y + worldOffset.y,
+      s.position.z + worldOffset.z,
     );
 
     _target.set(s.rotation.x, s.rotation.y, s.rotation.z, s.rotation.w);

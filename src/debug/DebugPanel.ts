@@ -54,11 +54,11 @@ export class DebugPanel {
     header.append(title, close);
 
     // Lazy body: rows are appended as new metric keys arrive.
-    this.body = this.element.appendChild(document.createElement('tbody'));
+    this.body = document.createElement('tbody');
 
     const footer = document.createElement('div');
     footer.textContent =
-      'WASD:drive · Space:handbrake · C:camera · V:recenter · F4:debug · F5:cabin · M:motion · N:vibrate · R:reset · F1:panel · F2:physics · F3:wheels';
+      'WASD:drive · Space:handbrake · C:camera · V:recenter · B:motion · N:vibrate · M:mute · R:reset · F1:panel · F2:physics · F3:wheels · F4:debug · F5:cabin · F6:audio';
     Object.assign(footer.style, { marginTop: '4px', color: '#666', fontSize: '0.7rem' });
 
     const table = document.createElement('table');

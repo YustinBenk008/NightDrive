@@ -430,4 +430,51 @@ describe('CameraManager — accessibility and metrics', () => {
     expect(metrics.cameraForwardY).toBeCloseTo(0, 6);
     expect(metrics.cameraForwardZ).toBeCloseTo(1, 6);
   });
+
+  it('deactivates the debug camera when cycling modes out of debug', () => {
+    const { manager, debug, scene, gameCam } = createManager();
+
+    manager.update(pressDebug(), visualTransform(), motionState(), FRAME_DT, 0);
+    expect(manager.getMode()).toBe('debug');
+
+    manager.update(pressCycle(), visualTransform(), motionState(), FRAME_DT, 0);
+    expect(debug.deactivate).toHaveBeenCalledTimes(1);
+    expect(manager.getMode()).toBe('driver');
+    expect(scene.activeCamera).toBe(gameCam as unknown as Camera);
+  });
+
+  it('persists and restores accessibility toggles when storage is provided', () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (key: string): string | null => store.get(key) ?? null,
+      setItem: (key: string, value: string): void => {
+        store.set(key, value);
+      },
+    };
+
+    const makeWithStorage = (): CameraManager => {
+      const gameCam = new FakeCamera('gameCam');
+      const debug = new FakeDebugCameraController();
+      const scene = { cameras: [] as Camera[], activeCamera: null as Camera | null };
+      return new CameraManager(scene as unknown as Scene, defaultCameraConfig, debug, {
+        inputManager: createFakeInputManager(),
+        canvas: document.createElement('canvas'),
+        driverController: new FakeDriverController(gameCam),
+        chaseController: new FakeChaseController(gameCam),
+        storage,
+      });
+    };
+
+    const first = makeWithStorage();
+    const toggle = createCameraInputState();
+    toggle.toggleReducedMotion = true;
+    toggle.toggleVibration = true;
+    first.update(toggle, visualTransform(), motionState(), FRAME_DT, 0);
+    expect(first.getMetrics().reducedMotion).toBe(true);
+    expect(first.getMetrics().vibrationEnabled).toBe(false);
+
+    const restored = makeWithStorage();
+    expect(restored.getMetrics().reducedMotion).toBe(true);
+    expect(restored.getMetrics().vibrationEnabled).toBe(false);
+  });
 });

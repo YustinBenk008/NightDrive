@@ -44,6 +44,11 @@ const BUS_ORDER = [
   'ui',
 ] as const;
 
+export interface AudioStorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
 export interface AudioManagerOptions {
   readonly config: AudioConfigBundle;
   readonly isDevelopment: boolean;
@@ -52,6 +57,18 @@ export interface AudioManagerOptions {
   readonly subtitleContainer: HTMLElement;
   readonly audioSettingsContainer: HTMLElement;
   readonly audioDebugContainer: HTMLElement;
+  readonly storage?: AudioStorageLike | null;
+  readonly storageKey?: string;
+}
+
+const DEFAULT_AUDIO_STORAGE_KEY = 'nightdrive:audio:settings';
+
+function getSafeAudioStorage(): AudioStorageLike | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface AudioFrameTelemetry {
@@ -87,6 +104,9 @@ export interface AudioManagerSnapshot {
 export class AudioManager {
   private readonly options: AudioManagerOptions;
   private readonly runtimeConfig: AudioConfig;
+  private readonly storage: AudioStorageLike | null;
+  private readonly storageKey: string;
+  private readonly unsubscribePersistence: () => void;
   private engine: GameAudioEngine | null = null;
   private busManager: AudioBusManager | null = null;
   private settingsController: AudioSettingsController | null = null;
@@ -109,6 +129,8 @@ export class AudioManager {
 
   constructor(options: AudioManagerOptions) {
     this.options = options;
+    this.storage = options.storage !== undefined ? options.storage : getSafeAudioStorage();
+    this.storageKey = options.storageKey ?? DEFAULT_AUDIO_STORAGE_KEY;
     this.vehicleAudio = new VehicleAudioController(options.config);
     this.runtimeConfig = new AudioConfig({
       volumes: {
@@ -123,6 +145,9 @@ export class AudioManager {
       },
       subtitle: options.config.subtitle,
     });
+    this.loadPersistedSettings();
+    this.muted = this.runtimeConfig.isMasterMuted();
+    this.unsubscribePersistence = this.runtimeConfig.subscribe(() => this.savePersistedSettings());
 
     this.subtitleView = new SubtitleView(options.subtitleContainer);
     this.hudView = new HudView(options.hudContainer, {
@@ -170,14 +195,15 @@ export class AudioManager {
     this.settingsController = new AudioSettingsController(this.runtimeConfig, this.busManager);
 
     this.assetLoader = new AudioAssetLoader(adapter);
-    this.vehicleAudio.initialize(this.assetLoader);
-
     const config = this.options.config;
     this.ambient = new AmbientAudioController(config.ambient);
-    await this.ambient.initialize(this.assetLoader, config.resources.ambient);
-
     this.spatial = new SpatialAudioSource('powerline', config.spatial.position, config.spatial);
-    await this.spatial.initialize(this.assetLoader, config.resources.spatialHum);
+
+    await Promise.all([
+      this.vehicleAudio.initialize(this.assetLoader),
+      this.ambient.initialize(this.assetLoader, config.resources.ambient),
+      this.spatial.initialize(this.assetLoader, config.resources.spatialHum),
+    ]);
 
     this.unlockController = new AudioUnlockController(adapter);
     this.lifecycleController = new AudioLifecycleController(adapter);
@@ -199,7 +225,9 @@ export class AudioManager {
       this.startAudioPlayback();
     }
     this.unlockScreen.hide();
-    this.debugMetrics.update(this.buildDebugState());
+    if (this.debugVisible) {
+      this.debugMetrics.update(this.buildDebugState());
+    }
   }
 
   /** Resets frame-derived sensing (after a vehicle reset, for example). */
@@ -238,30 +266,39 @@ export class AudioManager {
     } else {
       this.runtimeConfig.toggleMasterMuted();
     }
-    this.settingsView.update(this.buildSettingsState());
-    this.debugMetrics.update(this.buildDebugState());
+    if (this.debugVisible) {
+      this.settingsView.update(this.buildSettingsState());
+      this.debugMetrics.update(this.buildDebugState());
+    }
   }
 
   setBusVolume(busId: SettingsBusId, volume: number): void {
     this.runtimeConfig.setBusVolume(busId, volume);
-    this.settingsView.update(this.buildSettingsState());
-    this.debugMetrics.update(this.buildDebugState());
+    if (this.debugVisible) {
+      this.settingsView.update(this.buildSettingsState());
+      this.debugMetrics.update(this.buildDebugState());
+    }
   }
 
   toggleBusMuted(busId: SettingsBusId): void {
     this.runtimeConfig.toggleMuted(busId);
-    this.settingsView.update(this.buildSettingsState());
-    this.debugMetrics.update(this.buildDebugState());
+    if (this.debugVisible) {
+      this.settingsView.update(this.buildSettingsState());
+      this.debugMetrics.update(this.buildDebugState());
+    }
   }
 
   toggleSubtitles(): void {
     const config = this.runtimeConfig.getSubtitleConfig();
     this.runtimeConfig.setSubtitleConfig({ enabled: !config.enabled });
-    this.settingsView.update(this.buildSettingsState());
+    if (this.debugVisible) {
+      this.settingsView.update(this.buildSettingsState());
+    }
   }
 
   toggleAudioDebug(): void {
     this.debugVisible = !this.debugVisible;
+    this.settingsView.update(this.buildSettingsState());
     this.debugMetrics.update(this.buildDebugState());
   }
 
@@ -284,8 +321,10 @@ export class AudioManager {
     const cue = this.subtitleTrack.update(dt);
     this.subtitleController?.present(cue);
     this.updateHud(telemetry, dt);
-    this.settingsView.update(this.buildSettingsState());
-    this.debugMetrics.update(this.buildDebugState());
+    if (this.debugVisible) {
+      this.settingsView.update(this.buildSettingsState());
+      this.debugMetrics.update(this.buildDebugState());
+    }
   }
 
   pause(): void {
@@ -305,6 +344,7 @@ export class AudioManager {
   }
 
   dispose(): void {
+    this.unsubscribePersistence();
     this.lifecycleController?.dispose();
     this.settingsController?.dispose();
     this.vehicleAudio.dispose();
@@ -313,7 +353,75 @@ export class AudioManager {
     this.busManager?.dispose();
     this.engine?.dispose();
     this.assetLoader?.dispose();
+    this.subtitleView.dispose();
+    this.hudView.dispose();
+    this.unlockScreen.dispose();
+    this.settingsView.dispose();
+    this.debugMetrics.dispose();
     this.engine = null;
+  }
+
+  private loadPersistedSettings(): void {
+    if (!this.storage) return;
+    try {
+      const raw = this.storage.getItem(this.storageKey);
+      if (!raw) return;
+      const parsed: unknown = JSON.parse(raw);
+      if (typeof parsed !== 'object' || parsed === null) return;
+      const data = parsed as Record<string, unknown>;
+      if (typeof data['masterMuted'] === 'boolean') {
+        this.runtimeConfig.setMasterMuted(data['masterMuted']);
+      }
+      if (typeof data['subtitlesEnabled'] === 'boolean') {
+        this.runtimeConfig.setSubtitleConfig({ enabled: data['subtitlesEnabled'] });
+      }
+      const volumes = data['busVolumes'];
+      if (typeof volumes === 'object' && volumes !== null) {
+        const volMap = volumes as Record<string, unknown>;
+        for (const id of BUS_ORDER) {
+          const v = volMap[id];
+          if (typeof v === 'number' && Number.isFinite(v)) {
+            this.runtimeConfig.setBusVolume(id, v);
+          }
+        }
+      }
+      const mutes = data['busMuted'];
+      if (typeof mutes === 'object' && mutes !== null) {
+        const muteMap = mutes as Record<string, unknown>;
+        for (const id of BUS_ORDER) {
+          const m = muteMap[id];
+          if (typeof m === 'boolean') {
+            this.runtimeConfig.setMuted(id, m);
+          }
+        }
+      }
+    } catch {
+      // Ignore corrupt or unavailable storage.
+    }
+  }
+
+  private savePersistedSettings(): void {
+    if (!this.storage) return;
+    try {
+      const snapshot = this.runtimeConfig.getBusSnapshot();
+      const busVolumes: Record<string, number> = {};
+      const busMuted: Record<string, boolean> = {};
+      for (const id of BUS_ORDER) {
+        busVolumes[id] = snapshot[id].volume;
+        busMuted[id] = snapshot[id].muted;
+      }
+      this.storage.setItem(
+        this.storageKey,
+        JSON.stringify({
+          masterMuted: this.runtimeConfig.isMasterMuted(),
+          subtitlesEnabled: this.runtimeConfig.getSubtitleConfig().enabled,
+          busVolumes,
+          busMuted,
+        }),
+      );
+    } catch {
+      // Ignore storage quota or security errors.
+    }
   }
 
   getSnapshot(): AudioManagerSnapshot {

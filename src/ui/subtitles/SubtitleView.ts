@@ -62,4 +62,10 @@ export class SubtitleView {
     this.speakerEl.style.display = cue.speaker ? 'inline' : 'none';
     this.textEl.textContent = cue.text;
   }
+
+  dispose(): void {
+    this.currentCueKey = '';
+    this.container.style.display = 'none';
+    this.container.innerHTML = '';
+  }
 }

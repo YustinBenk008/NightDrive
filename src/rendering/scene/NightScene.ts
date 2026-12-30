@@ -212,9 +212,9 @@ export class NightScene implements IDisposable {
     for (let i = 0; i < count; i++) {
       const along = -segment.length / 2 + i * step + 2;
       const pos = new Vector3(
-        alongZ ? segment.x : along,
+        alongZ ? segment.x : segment.x + along,
         ROAD_THICKNESS + 0.01,
-        alongZ ? along : segment.z,
+        alongZ ? segment.z + along : segment.z,
       );
       matrices.push(buildComposeMatrix(pos, alongZ ? 0 : Math.PI / 2));
     }

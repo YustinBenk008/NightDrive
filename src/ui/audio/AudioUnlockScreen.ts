@@ -23,6 +23,9 @@ export class AudioUnlockScreen {
   private readonly callbacks: AudioUnlockScreenCallbacks;
   private readonly button: HTMLButtonElement;
   private readonly note: HTMLElement;
+  private readonly onUnlockClick = (): void => {
+    this.callbacks.onUnlock();
+  };
   private visible = false;
 
   constructor(container: HTMLElement, callbacks: AudioUnlockScreenCallbacks) {
@@ -38,9 +41,7 @@ export class AudioUnlockScreen {
     `;
     this.button = this.requireElement<HTMLButtonElement>('[data-action="unlock"]');
     this.note = this.requireElement('[data-role="note"]');
-    this.button.addEventListener('click', (): void => {
-      this.callbacks.onUnlock();
-    });
+    this.button.addEventListener('click', this.onUnlockClick);
     this.render({ visible: true, unlocked: false, note: null });
   }
 
@@ -56,6 +57,13 @@ export class AudioUnlockScreen {
     if (!this.visible) return;
     this.visible = false;
     this.render({ visible: false, unlocked: true, note: NOTE_OK });
+  }
+
+  dispose(): void {
+    this.button.removeEventListener('click', this.onUnlockClick);
+    this.visible = false;
+    this.container.style.display = 'none';
+    this.container.innerHTML = '';
   }
 
   private render(state: AudioUnlockScreenState): void {

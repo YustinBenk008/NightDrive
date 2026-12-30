@@ -45,12 +45,19 @@ export interface InputManager {
   isPointerLocked(): boolean;
 }
 
+export interface CameraStorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
 export interface CameraManagerOptions {
   readonly inputManager: InputManager;
   readonly canvas: HTMLElement;
   readonly driverController: DriverController;
   readonly chaseController: ChaseController;
   readonly isDevelopment?: boolean;
+  readonly storage?: CameraStorageLike | null;
+  readonly storageKey?: string;
 }
 
 interface CameraManagerMetrics {
@@ -61,10 +68,12 @@ interface CameraManagerMetrics {
   readonly [key: string]: unknown;
 }
 
+const DEFAULT_ACCESSIBILITY_STORAGE_KEY = 'nightdrive:camera:accessibility';
+
 /**
  * Centralises mode transitions and the active Babylon camera. Owns the
- * accessibility state toggled by M/N pulses and forwards it to the active
- * game controller each frame.
+ * accessibility state toggled by B/N pulses (and optional storage persistence)
+ * and forwards it to the active game controller each frame.
  *
  * Modes: `driver` (default) → `chase` (C key) → `debug` (F4, dev only).
  * Debug toggles between the previous game mode and debug.
@@ -79,6 +88,8 @@ export class CameraManager {
   private readonly driver: DriverController;
   private readonly chase: ChaseController;
   private readonly debug: DebugController;
+  private readonly storage: CameraStorageLike | null;
+  private readonly storageKey: string;
   private accessibility: CameraAccessibilityConfig = {
     reducedMotion: false,
     motionIntensity: 1,
@@ -99,6 +110,9 @@ export class CameraManager {
     this.driver = options.driverController;
     this.chase = options.chaseController;
     this.isDevelopment = options.isDevelopment ?? true;
+    this.storage = options.storage ?? null;
+    this.storageKey = options.storageKey ?? DEFAULT_ACCESSIBILITY_STORAGE_KEY;
+    this.loadAccessibility();
 
     scene.cameras = [this.driver.getCamera(), this.debug.getCamera()] as Camera[];
     scene.activeCamera = this.driver.getCamera();
@@ -121,17 +135,23 @@ export class CameraManager {
     if (input.toggleDebug) {
       this.toggleDebug();
     }
+    let accessibilityChanged = false;
     if (input.toggleReducedMotion) {
       this.accessibility = {
         ...this.accessibility,
         reducedMotion: !this.accessibility.reducedMotion,
       };
+      accessibilityChanged = true;
     }
     if (input.toggleVibration) {
       this.accessibility = {
         ...this.accessibility,
         vibrationEnabled: !this.accessibility.vibrationEnabled,
       };
+      accessibilityChanged = true;
+    }
+    if (accessibilityChanged) {
+      this.saveAccessibility();
     }
 
     switch (this.mode) {
@@ -189,6 +209,9 @@ export class CameraManager {
 
   private cycleGameMode(): void {
     const leavingDriver = this.mode === 'driver';
+    if (this.mode === 'debug') {
+      this.debug.deactivate();
+    }
     this.previousGameMode = this.mode === 'debug' ? this.previousGameMode : this.mode;
     this.mode = this.mode === 'driver' ? 'chase' : 'driver';
     this.activateGameCamera();
@@ -225,6 +248,43 @@ export class CameraManager {
   private releasePointerLock(): void {
     if (typeof document !== 'undefined' && document.exitPointerLock) {
       document.exitPointerLock();
+    }
+  }
+
+  private loadAccessibility(): void {
+    if (!this.storage) return;
+    try {
+      const raw = this.storage.getItem(this.storageKey);
+      if (!raw) return;
+      const parsed: unknown = JSON.parse(raw);
+      if (typeof parsed !== 'object' || parsed === null) return;
+      const record = parsed as Record<string, unknown>;
+      this.accessibility = {
+        ...this.accessibility,
+        ...(typeof record['reducedMotion'] === 'boolean'
+          ? { reducedMotion: record['reducedMotion'] }
+          : {}),
+        ...(typeof record['vibrationEnabled'] === 'boolean'
+          ? { vibrationEnabled: record['vibrationEnabled'] }
+          : {}),
+      };
+    } catch {
+      // Ignore corrupt or unavailable storage.
+    }
+  }
+
+  private saveAccessibility(): void {
+    if (!this.storage) return;
+    try {
+      this.storage.setItem(
+        this.storageKey,
+        JSON.stringify({
+          reducedMotion: this.accessibility.reducedMotion,
+          vibrationEnabled: this.accessibility.vibrationEnabled,
+        }),
+      );
+    } catch {
+      // Ignore storage quota or security errors.
     }
   }
 }
