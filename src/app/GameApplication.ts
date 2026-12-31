@@ -537,11 +537,12 @@ export class GameApplication {
           // Phase 7 gameplay loop: deliveries, timer, scoring, rollover & game over
           if (this.gameplay && !didReset) {
             const basis = computeLocalVectors(vState.rotation);
+            const horizontalSpeed = Math.hypot(vState.linearVelocity.x, vState.linearVelocity.z);
             const gpSnapshot = this.gameplay.update(
               {
                 position: vState.position,
                 forward: basis.forward,
-                speedMps: this.vehicle.getMotionState().speedMetersPerSecond,
+                speedMps: horizontalSpeed,
                 throttle: effectiveInput?.throttle ?? 0,
                 upsideDown: vState.upsideDown,
               },

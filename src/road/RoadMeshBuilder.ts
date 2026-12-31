@@ -39,6 +39,8 @@ function buildStraightMesh(segment: RoadSegment, scene: Scene, material: Standar
   mesh.rotationQuaternion = new Quaternion(q.x, q.y, q.z, q.w);
   mesh.receiveShadows = true;
   mesh.material = material;
+  mesh.isPickable = false;
+  mesh.freezeWorldMatrix();
   return mesh;
 }
 
@@ -71,6 +73,8 @@ function buildCurveMesh(segment: RoadSegment, scene: Scene, material: StandardMa
   );
   mesh.receiveShadows = true;
   mesh.material = material;
+  mesh.isPickable = false;
+  mesh.freezeWorldMatrix();
   return mesh;
 }
 
@@ -125,7 +129,9 @@ export function createRoadMeshBuilder(
 
     const master = MeshBuilder.CreateBox(name, { width: 0.15, height: 0.02, depth: 1 }, scene);
     master.material = dividerMaterial;
+    master.isPickable = false;
     master.thinInstanceAdd(matrices);
+    master.freezeWorldMatrix();
     return master;
   };
 

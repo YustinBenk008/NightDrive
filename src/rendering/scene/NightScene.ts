@@ -103,6 +103,7 @@ export class NightScene implements IDisposable {
     const cfg = { ...DEFAULT, ...sceneConfig };
 
     const scene = new Scene(engine);
+    scene.skipPointerMovePicking = true;
     scene.clearColor = new Color4(cfg.sceneColor.r, cfg.sceneColor.g, cfg.sceneColor.b, 1.0);
 
     if (graphicsConfig.fogEnabled) {
@@ -148,7 +149,9 @@ export class NightScene implements IDisposable {
     this.divMat = new StandardMaterial('divMat', scene);
     this.divMat.diffuseColor = new Color3(0.85, 0.8, 0.15);
     this.divMat.specularColor = Color3.Black();
-    this.divMat.emissiveColor = new Color3(0.45, 0.4, 0.05);
+    this.divMat.emissiveColor = new Color3(0.75, 0.68, 0.12);
+    this.divMat.disableLighting = true;
+    this.divMat.freeze();
   }
 
   get(): Scene {
@@ -218,6 +221,7 @@ export class NightScene implements IDisposable {
     mat.specularColor = Color3.Black();
     mat.ambientColor = cfg.groundColor.scale(0.6);
     ground.material = mat;
+    ground.isPickable = false;
     this.groundMesh = ground;
   }
 
@@ -433,6 +437,7 @@ export class NightScene implements IDisposable {
     const bulbMat = new StandardMaterial('lampBulbMat', scene);
     bulbMat.diffuseColor = new Color3(1.0, 0.95, 0.75);
     bulbMat.emissiveColor = new Color3(1.0, 0.9, 0.6);
+    bulbMat.disableLighting = true;
     bulbMat.freeze();
 
     const positions: Array<[number, number]> = [];
@@ -463,6 +468,7 @@ export class NightScene implements IDisposable {
       scene,
     );
     poleMaster.material = poleMat;
+    poleMaster.isPickable = false;
 
     const bulbMaster = MeshBuilder.CreateSphere(
       'lampBulbMaster',
@@ -470,6 +476,7 @@ export class NightScene implements IDisposable {
       scene,
     );
     bulbMaster.material = bulbMat;
+    bulbMaster.isPickable = false;
 
     const poleMatrices: Matrix[] = [];
     const bulbMatrices: Matrix[] = [];
@@ -520,6 +527,7 @@ export class NightScene implements IDisposable {
       scene,
     );
     trunkMaster.material = trunkMat;
+    trunkMaster.isPickable = false;
 
     const foliageMaster = MeshBuilder.CreateCylinder(
       'treeFoliageMaster',
@@ -527,6 +535,7 @@ export class NightScene implements IDisposable {
       scene,
     );
     foliageMaster.material = foliageMat;
+    foliageMaster.isPickable = false;
 
     const rand = seededRandom(seed ^ 0x5eed);
     const margin = 1.2;

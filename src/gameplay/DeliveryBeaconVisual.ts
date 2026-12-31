@@ -31,12 +31,13 @@ export class DeliveryBeaconVisual implements IDisposable {
     this.beamMat.emissiveColor = new Color3(1.0, 0.55, 0.12);
     this.beamMat.alpha = 0.22;
     this.beamMat.backFaceCulling = false;
+    this.beamMat.disableLighting = true;
 
     this.ringMat = new StandardMaterial('deliveryBeacon_ringMat', scene);
     this.ringMat.diffuseColor = Color3.Black();
     this.ringMat.specularColor = Color3.Black();
     this.ringMat.emissiveColor = new Color3(1.0, 0.72, 0.2);
-    this.ringMat.alpha = 0.75;
+    this.ringMat.disableLighting = true;
 
     this.beam = MeshBuilder.CreateCylinder(
       'deliveryBeacon_beam',
