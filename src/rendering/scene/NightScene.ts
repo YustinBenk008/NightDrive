@@ -60,11 +60,11 @@ const LAMP_OFFSET = 7.5;
 const LAMP_HEIGHT = 5;
 const LAMP_RANGE = 38;
 const LAMP_INTENSITY = 2.2;
-const MAX_PROCEDURAL_LAMPS = 64;
+const MAX_PROCEDURAL_LAMPS = 28;
 
-const TREE_SPACING = 9;
+const TREE_SPACING = 14;
 const TREE_OFFSET = 2.5;
-const MAX_PROCEDURAL_TREES = 700;
+const MAX_PROCEDURAL_TREES = 220;
 
 // Distance culling for street-lamp point lights, with hysteresis so a
 // switching edge does not flicker the lights while the car drives past.
@@ -428,10 +428,12 @@ export class NightScene implements IDisposable {
     poleMat.diffuseColor = new Color3(0.2, 0.2, 0.2);
     poleMat.specularColor = new Color3(0.1, 0.1, 0.1);
     poleMat.ambientColor = new Color3(0.1, 0.1, 0.1);
+    poleMat.freeze();
 
     const bulbMat = new StandardMaterial('lampBulbMat', scene);
     bulbMat.diffuseColor = new Color3(1.0, 0.95, 0.75);
     bulbMat.emissiveColor = new Color3(1.0, 0.9, 0.6);
+    bulbMat.freeze();
 
     const positions: Array<[number, number]> = [];
     let sideToggle = 1;
@@ -453,18 +455,28 @@ export class NightScene implements IDisposable {
       }
     }
 
-    positions.forEach(([x, z], index) => {
-      const pole = MeshBuilder.CreateCylinder(
-        `lamp_${index}`,
-        { height: LAMP_HEIGHT, diameter: 0.18 },
-        scene,
-      );
-      pole.position = new Vector3(x, LAMP_HEIGHT / 2, z);
-      pole.material = poleMat;
+    if (positions.length === 0) return;
 
-      const bulb = MeshBuilder.CreateSphere(`lampBulb_${index}`, { diameter: 0.3 }, scene);
-      bulb.position = new Vector3(x, LAMP_HEIGHT - 0.4, z);
-      bulb.material = bulbMat;
+    const poleMaster = MeshBuilder.CreateCylinder(
+      'lampPoleMaster',
+      { height: LAMP_HEIGHT, diameter: 0.18, tessellation: 6 },
+      scene,
+    );
+    poleMaster.material = poleMat;
+
+    const bulbMaster = MeshBuilder.CreateSphere(
+      'lampBulbMaster',
+      { diameter: 0.3, segments: 4 },
+      scene,
+    );
+    bulbMaster.material = bulbMat;
+
+    const poleMatrices: Matrix[] = [];
+    const bulbMatrices: Matrix[] = [];
+
+    positions.forEach(([x, z], index) => {
+      poleMatrices.push(buildComposeMatrix(new Vector3(x, LAMP_HEIGHT / 2, z), 0));
+      bulbMatrices.push(buildComposeMatrix(new Vector3(x, LAMP_HEIGHT - 0.4, z), 0));
 
       const light = new PointLight(
         `lampLight_${index}`,
@@ -477,6 +489,11 @@ export class NightScene implements IDisposable {
       light.setEnabled(false);
       this.lampLights.push({ light, x, z, on: false });
     });
+
+    poleMaster.thinInstanceAdd(poleMatrices);
+    bulbMaster.thinInstanceAdd(bulbMatrices);
+    poleMaster.freezeWorldMatrix();
+    bulbMaster.freezeWorldMatrix();
   }
 
   /** Conifer trees placed deterministically along procedural road edges via thin instances. */
@@ -489,22 +506,24 @@ export class NightScene implements IDisposable {
     trunkMat.diffuseColor = new Color3(0.12, 0.07, 0.04);
     trunkMat.specularColor = Color3.Black();
     trunkMat.ambientColor = new Color3(0.06, 0.035, 0.02);
+    trunkMat.freeze();
 
     const foliageMat = new StandardMaterial('treeFoliageMat', scene);
     foliageMat.diffuseColor = new Color3(0.06, 0.13, 0.04);
     foliageMat.specularColor = Color3.Black();
     foliageMat.ambientColor = new Color3(0.04, 0.08, 0.03);
+    foliageMat.freeze();
 
     const trunkMaster = MeshBuilder.CreateCylinder(
       'treeTrunkMaster',
-      { height: 0.9, diameter: 0.25 },
+      { height: 0.9, diameter: 0.25, tessellation: 5 },
       scene,
     );
     trunkMaster.material = trunkMat;
 
     const foliageMaster = MeshBuilder.CreateCylinder(
       'treeFoliageMaster',
-      { height: 1, diameterBottom: 1, diameterTop: 0, tessellation: 6 },
+      { height: 1, diameterBottom: 1, diameterTop: 0, tessellation: 5 },
       scene,
     );
     foliageMaster.material = foliageMat;
@@ -548,9 +567,11 @@ export class NightScene implements IDisposable {
 
     if (trunkMatrices.length > 0) {
       trunkMaster.thinInstanceAdd(trunkMatrices);
+      trunkMaster.freezeWorldMatrix();
     }
     if (foliageMatrices.length > 0) {
       foliageMaster.thinInstanceAdd(foliageMatrices);
+      foliageMaster.freezeWorldMatrix();
     }
   }
 

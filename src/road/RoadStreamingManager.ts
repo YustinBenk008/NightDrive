@@ -51,6 +51,9 @@ export class RoadStreamingManager implements IDisposable {
   private readonly activePhysicsTiles = new Set<string>();
   private readonly renderSegmentRefs = new Map<number, number>();
   private readonly physicsSegmentRefs = new Map<number, number>();
+  private lastSyncedX = NaN;
+  private lastSyncedZ = NaN;
+  private hasPendingWork = true;
   private disposed = false;
 
   constructor(
@@ -91,12 +94,21 @@ export class RoadStreamingManager implements IDisposable {
       Infinity,
       Infinity,
     );
+    this.lastSyncedX = position.x;
+    this.lastSyncedZ = position.z;
+    this.hasPendingWork = false;
   }
 
   /** Advances streaming by one frame using configured per-frame budgets. */
   update(playerPosition: Vec3): void {
     if (this.disposed) return;
-    this.syncDomain(
+    if (
+      !this.hasPendingWork &&
+      Math.hypot(playerPosition.x - this.lastSyncedX, playerPosition.z - this.lastSyncedZ) < 2
+    ) {
+      return;
+    }
+    const renderPending = this.syncDomain(
       playerPosition,
       this.config.renderRadius,
       this.activeRenderTiles,
@@ -106,7 +118,7 @@ export class RoadStreamingManager implements IDisposable {
       this.config.loadPerFrame,
       this.config.unloadPerFrame,
     );
-    this.syncDomain(
+    const physicsPending = this.syncDomain(
       playerPosition,
       this.config.physicsRadius,
       this.activePhysicsTiles,
@@ -116,6 +128,9 @@ export class RoadStreamingManager implements IDisposable {
       this.config.loadPerFrame,
       this.config.unloadPerFrame,
     );
+    this.lastSyncedX = playerPosition.x;
+    this.lastSyncedZ = playerPosition.z;
+    this.hasPendingWork = renderPending || physicsPending;
   }
 
   get tilesInRender(): readonly string[] {
@@ -196,7 +211,7 @@ export class RoadStreamingManager implements IDisposable {
     onUnload: ((segmentId: number) => void) | undefined,
     loadBudget: number,
     unloadBudget: number,
-  ): void {
+  ): boolean {
     const size = this.config.tileSize;
     const px = position.x;
     const pz = position.z;
@@ -266,6 +281,8 @@ export class RoadStreamingManager implements IDisposable {
         }
       }
     }
+
+    return entering.length > toLoad || exiting.length > toUnload;
   }
 }
 
