@@ -13,6 +13,14 @@ export interface LoadedAssetInfo {
   readonly ok: boolean;
 }
 
+function resolveAssetUrl(url: string): string {
+  if (!url.startsWith('/')) return url;
+  const base = import.meta.env.BASE_URL || '/';
+  if (base === '/') return url;
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  return `${normalizedBase}${url.slice(1)}`;
+}
+
 /**
  * Loads audio resources through the engine adapter with graceful failure.
  *
@@ -58,8 +66,11 @@ export class AudioAssetLoader {
       this.failed.set(key, `Unsupported format for ${key}`);
       return Promise.resolve(null);
     }
+    const resolvedUrl = resolveAssetUrl(descriptor.url);
     const promise = this.engine
-      .createLoopSound(descriptor)
+      .createLoopSound(
+        resolvedUrl === descriptor.url ? descriptor : { ...descriptor, url: resolvedUrl },
+      )
       .then((sound) => {
         this.loaded.set(key, { kind: 'loop', id: descriptor.id, url: key, ok: true });
         return sound;
@@ -80,8 +91,11 @@ export class AudioAssetLoader {
       this.failed.set(key, `Unsupported format for ${key}`);
       return Promise.resolve(null);
     }
+    const resolvedUrl = resolveAssetUrl(descriptor.url);
     const promise = this.engine
-      .createOneShotSound(descriptor)
+      .createOneShotSound(
+        resolvedUrl === descriptor.url ? descriptor : { ...descriptor, url: resolvedUrl },
+      )
       .then((sound) => {
         this.loaded.set(key, { kind: 'oneShot', id: descriptor.id, url: key, ok: true });
         return sound;
