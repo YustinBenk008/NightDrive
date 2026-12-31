@@ -1,6 +1,5 @@
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
-
 import type { Scene } from '@babylonjs/core/scene';
 import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import type { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
@@ -19,23 +18,23 @@ export interface SteeringWheelConfig {
 export interface SteeringWheelMaterials {
   readonly metal: StandardMaterial;
   readonly dashboard: StandardMaterial;
+  readonly trim?: StandardMaterial;
+  readonly handSkin?: StandardMaterial;
+  readonly sleeve?: StandardMaterial;
 }
 
 /**
- * Visual representation of the steering wheel.
- *
- * Creates a three-spoke wheel: torus rim + 3 cylinder spokes + central hub.
- * The wheel rotation is driven by the processed vehicle steering angle,
- * with frame-rate-independent return-to-centre damping when input is released.
- *
- * Reads ONLY from VehicleMotionState.steeringAngle (processed), never from
- * raw keyboard input.
+ * Late-1980s steering wheel oriented cleanly in the XY plane facing the driver,
+ * with an open top arch framing the speedometer & tachometer dials and stylized
+ * driver hands gripping the 9-and-3 positions.
  */
 export class SteeringWheelVisual implements IDisposable {
+  private readonly columnTilt: TransformNode;
   private readonly root: TransformNode;
   private readonly rim: Mesh;
   private readonly hub: Mesh;
   private readonly spokes: Mesh[] = [];
+  private readonly extras: Mesh[] = [];
   private readonly config: SteeringWheelConfig;
   private currentAngleDeg = 0;
 
@@ -46,53 +45,119 @@ export class SteeringWheelVisual implements IDisposable {
     config: SteeringWheelConfig,
   ) {
     this.config = config;
-    this.root = new TransformNode('steeringWheel_root', scene);
-    this.root.parent = anchor;
 
-    // ── Torus rim ──
+    // Slight backward steering-column tilt toward the driver's chest
+    this.columnTilt = new TransformNode('steeringWheel_tilt', scene);
+    this.columnTilt.parent = anchor;
+    this.columnTilt.rotation.x = 0.22;
+
+    this.root = new TransformNode('steeringWheel_root', scene);
+    this.root.parent = this.columnTilt;
+
+    const rimMat = materials.trim ?? materials.metal;
+    const handMat = materials.handSkin ?? materials.dashboard;
+    const sleeveMat = materials.sleeve ?? materials.dashboard;
+
+    // ── Chunky 1980s torus rim (rotated +90° around X so it stands in the XY plane!) ──
     this.rim = MeshBuilder.CreateTorus(
       'steeringWheel_rim',
-      { diameter: 0.32, thickness: 0.018, tessellation: 32 },
+      { diameter: 0.34, thickness: 0.028, tessellation: 28 },
       scene,
     );
     this.rim.parent = this.root;
-    this.rim.material = materials.metal;
+    this.rim.rotation.x = Math.PI / 2;
+    this.rim.material = rimMat;
+    this.rim.isPickable = false;
 
-    // ── Central hub ──
-    this.hub = MeshBuilder.CreateCylinder(
+    // ── Boxy 1980s central horn pad + steering boss ──
+    this.hub = MeshBuilder.CreateBox(
       'steeringWheel_hub',
-      { diameter: 0.06, height: 0.02, tessellation: 16 },
+      { width: 0.125, height: 0.072, depth: 0.036 },
       scene,
     );
     this.hub.parent = this.root;
+    this.hub.position.set(0, -0.015, 0.01);
     this.hub.material = materials.dashboard;
+    this.hub.isPickable = false;
 
-    // ── Three spokes (0°, 120°, 240° around the rim) ──
-    const spokeAngles = [0, (2 * Math.PI) / 3, (4 * Math.PI) / 3];
-    for (let i = 0; i < spokeAngles.length; i++) {
-      const angle = spokeAngles[i]!;
-      const spoke = MeshBuilder.CreateCylinder(
+    // ── Steering column stalk extending into the dashboard ──
+    const column = MeshBuilder.CreateCylinder(
+      'steeringWheel_column',
+      { diameter: 0.068, height: 0.18, tessellation: 10 },
+      scene,
+    );
+    column.parent = this.columnTilt;
+    column.rotation.x = Math.PI / 2;
+    column.position.set(0, -0.01, 0.1);
+    column.material = materials.dashboard;
+    column.isPickable = false;
+    this.extras.push(column);
+
+    // ── Lower-side + bottom spokes (leaving the upper half wide open for gauges!) ──
+    const spokeSpecs: ReadonlyArray<{ angle: number; radius: number; len: number }> = [
+      { angle: -0.22, radius: 0.1, len: 0.13 },
+      { angle: Math.PI + 0.22, radius: 0.1, len: 0.13 },
+      { angle: -Math.PI / 2, radius: 0.095, len: 0.13 },
+    ];
+    for (let i = 0; i < spokeSpecs.length; i++) {
+      const spec = spokeSpecs[i]!;
+      const spoke = MeshBuilder.CreateBox(
         `steeringWheel_spoke_${i}`,
-        { diameter: 0.012, height: 0.13, tessellation: 8 },
+        { width: 0.028, height: spec.len, depth: 0.018 },
         scene,
       );
       spoke.parent = this.root;
-
-      // Position spoke from hub centre outward at the given angle.
-      const radius = 0.13;
-      const x = Math.cos(angle) * radius;
-      const y = Math.sin(angle) * radius;
-      spoke.position.set(x, y, 0);
-
-      // Rotate spoke to lie radially (perpendicular to the hub axis).
-      // The cylinder is Y-aligned by default; rotate it around Z to point outward.
-      spoke.rotation.z = angle - Math.PI / 2;
-
-      spoke.material = materials.metal;
+      spoke.position.set(
+        Math.cos(spec.angle) * spec.radius,
+        Math.sin(spec.angle) * spec.radius - 0.01,
+        0.008,
+      );
+      spoke.rotation.z = spec.angle - Math.PI / 2;
+      spoke.material = rimMat;
+      spoke.isPickable = false;
       this.spokes.push(spoke);
     }
 
-    // Initial rotation: no steering input → 0° rotation around local Z axis.
+    // ── Stylized driver hands gripping 9:45-and-2:15 on the rim (rotate with wheel!) ──
+    for (const side of [-1, 1]) {
+      const tag = side < 0 ? 'L' : 'R';
+      const palm = MeshBuilder.CreateBox(
+        `steeringWheel_hand_${tag}`,
+        { width: 0.058, height: 0.068, depth: 0.048 },
+        scene,
+      );
+      palm.parent = this.root;
+      palm.position.set(side * 0.158, 0.062, -0.012);
+      palm.rotation.z = side * -0.28;
+      palm.material = handMat;
+      palm.isPickable = false;
+      this.extras.push(palm);
+
+      const thumb = MeshBuilder.CreateBox(
+        `steeringWheel_thumb_${tag}`,
+        { width: 0.024, height: 0.036, depth: 0.024 },
+        scene,
+      );
+      thumb.parent = this.root;
+      thumb.position.set(side * 0.132, 0.082, -0.02);
+      thumb.rotation.z = side * 0.45;
+      thumb.material = handMat;
+      thumb.isPickable = false;
+      this.extras.push(thumb);
+
+      const wrist = MeshBuilder.CreateCylinder(
+        `steeringWheel_wrist_${tag}`,
+        { diameterTop: 0.052, diameterBottom: 0.068, height: 0.22, tessellation: 8 },
+        scene,
+      );
+      wrist.parent = this.root;
+      wrist.position.set(side * 0.205, -0.018, -0.088);
+      wrist.rotation.set(0.68, 0, side * 0.36);
+      wrist.material = sleeveMat;
+      wrist.isPickable = false;
+      this.extras.push(wrist);
+    }
+
     this.root.rotation.z = 0;
   }
 
@@ -109,7 +174,6 @@ export class SteeringWheelVisual implements IDisposable {
       this.config.maxAngleDeg,
     );
 
-    // Frame-rate-independent exponential smoothing toward target.
     this.currentAngleDeg = moveTowardExp(
       this.currentAngleDeg,
       targetDeg,
@@ -117,7 +181,6 @@ export class SteeringWheelVisual implements IDisposable {
       dt,
     );
 
-    // Apply rotation around Z axis (spokes lie in XY plane).
     this.root.rotation.z = (this.currentAngleDeg * Math.PI) / 180;
   }
 
@@ -128,6 +191,11 @@ export class SteeringWheelVisual implements IDisposable {
       spoke.dispose();
     }
     this.spokes.length = 0;
+    for (const extra of this.extras) {
+      extra.dispose();
+    }
+    this.extras.length = 0;
     this.root.dispose();
+    this.columnTilt.dispose();
   }
 }

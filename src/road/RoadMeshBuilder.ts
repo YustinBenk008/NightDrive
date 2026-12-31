@@ -78,16 +78,24 @@ function buildCurveMesh(segment: RoadSegment, scene: Scene, material: StandardMa
   return mesh;
 }
 
-function composeDividerMatrix(x: number, y: number, z: number, yaw: number): Matrix {
+function composeMarkingMatrix(
+  x: number,
+  y: number,
+  z: number,
+  yaw: number,
+  scaleX = 1,
+  scaleZ = 1,
+): Matrix {
   const rotation = new Quaternion(0, Math.sin(yaw * 0.5), 0, Math.cos(yaw * 0.5));
   const result = new Matrix();
-  Matrix.ComposeToRef(Vector3.One(), rotation, new Vector3(x, y, z), result);
+  Matrix.ComposeToRef(new Vector3(scaleX, 1, scaleZ), rotation, new Vector3(x, y, z), result);
   return result;
 }
 
 /**
  * Factory creating Babylon.js road geometry (box straights, Bézier ribbons,
- * and thin-instanced centerline divider dashes) using shared scene materials.
+ * and thin-instanced white centerline dashes + roadside edge lines) using
+ * shared scene materials.
  */
 export function createRoadMeshBuilder(
   material: StandardMaterial,
@@ -116,18 +124,49 @@ export function createRoadMeshBuilder(
       const count = Math.floor(segment.length / DIVIDER_STEP_METERS);
       if (count <= 0) continue;
 
+      const edgeOffset = Math.max(segment.width * 0.5 - 0.32, 1.5);
+      const edgeStepLength = (segment.length / count) * 1.04;
+
       for (let i = 0; i < count; i++) {
         const t = (i + 0.5) / count;
         const pt = sampleBezier(segment.controlPoints, t);
         const tangent = computeTangent(segment.controlPoints, t);
+        const right = computeRightNormalXZ(tangent);
         const yaw = Math.atan2(tangent.x, tangent.z);
-        matrices.push(composeDividerMatrix(pt.x, pt.y + ROAD_THICKNESS + 0.01, pt.z, yaw));
+        const y = pt.y + ROAD_THICKNESS + 0.012;
+
+        // Crisp white dashed centerline (every other step for authentic European spacing)
+        if (i % 2 === 0) {
+          matrices.push(composeMarkingMatrix(pt.x, y, pt.z, yaw, 0.9, 1.75));
+        }
+
+        // Continuous subtle white shoulder edge lines on both sides
+        matrices.push(
+          composeMarkingMatrix(
+            pt.x - right.x * edgeOffset,
+            y,
+            pt.z - right.z * edgeOffset,
+            yaw,
+            0.7,
+            edgeStepLength,
+          ),
+        );
+        matrices.push(
+          composeMarkingMatrix(
+            pt.x + right.x * edgeOffset,
+            y,
+            pt.z + right.z * edgeOffset,
+            yaw,
+            0.7,
+            edgeStepLength,
+          ),
+        );
       }
     }
 
     if (matrices.length === 0) return null;
 
-    const master = MeshBuilder.CreateBox(name, { width: 0.15, height: 0.02, depth: 1 }, scene);
+    const master = MeshBuilder.CreateBox(name, { width: 0.14, height: 0.018, depth: 1 }, scene);
     master.material = dividerMaterial;
     master.isPickable = false;
     master.thinInstanceAdd(matrices);

@@ -153,13 +153,147 @@ export class VehicleController implements IDisposable {
         scene,
       );
       const mat = new StandardMaterial('chassisMat', scene);
-      mat.diffuseColor = new Color3(0.35, 0.3, 0.25);
-      mat.specularColor = new Color3(0.25, 0.25, 0.28);
-      mat.specularPower = 24;
+      mat.diffuseColor = new Color3(0.24, 0.1, 0.1);
+      mat.specularColor = new Color3(0.32, 0.3, 0.32);
+      mat.specularPower = 36;
+      mat.emissiveColor = new Color3(0.022, 0.01, 0.012);
       this.mesh.material = mat;
       this.mesh.parent = visualRoot;
       this.mesh.position.setAll(0);
       this.mesh.rotationQuaternion = new Quaternion();
+
+      // Late-1980s boxy hatchback upper greenhouse + glass + bumpers + lights
+      // (parented to `this.mesh` so VehicleCabinVisual toggles the entire exterior at once)
+      const trimMat = new StandardMaterial('chassisTrimMat', scene);
+      trimMat.diffuseColor = new Color3(0.05, 0.055, 0.065);
+      trimMat.specularColor = new Color3(0.12, 0.13, 0.15);
+
+      const glassMat = new StandardMaterial('chassisGlassMat', scene);
+      glassMat.diffuseColor = new Color3(0.05, 0.08, 0.12);
+      glassMat.specularColor = new Color3(0.55, 0.65, 0.8);
+      glassMat.specularPower = 64;
+      glassMat.emissiveColor = new Color3(0.02, 0.032, 0.05);
+
+      const headlightMat = new StandardMaterial('chassisHeadlightMat', scene);
+      headlightMat.diffuseColor = Color3.Black();
+      headlightMat.specularColor = Color3.Black();
+      headlightMat.emissiveColor = new Color3(1.0, 0.94, 0.78);
+      headlightMat.disableLighting = true;
+
+      const taillightMat = new StandardMaterial('chassisTaillightMat', scene);
+      taillightMat.diffuseColor = Color3.Black();
+      taillightMat.specularColor = Color3.Black();
+      taillightMat.emissiveColor = new Color3(1.0, 0.12, 0.08);
+      taillightMat.disableLighting = true;
+
+      const halfW = b.width * 0.5;
+      const halfH = b.height * 0.5;
+      const halfL = b.length * 0.5;
+
+      const greenhouse = MeshBuilder.CreateBox(
+        'chassis_greenhouse',
+        { width: halfW * 1.68, height: 0.62, depth: halfL * 1.08 },
+        scene,
+      );
+      greenhouse.parent = this.mesh;
+      greenhouse.position.set(0, halfH + 0.28, -0.22);
+      greenhouse.material = mat;
+      greenhouse.isPickable = false;
+
+      const windshieldExt = MeshBuilder.CreateBox(
+        'chassis_windshieldExt',
+        { width: halfW * 1.56, height: 0.48, depth: 0.04 },
+        scene,
+      );
+      windshieldExt.parent = this.mesh;
+      windshieldExt.position.set(0, halfH + 0.27, halfL * 0.54 - 0.16);
+      windshieldExt.rotation.x = -0.34;
+      windshieldExt.material = glassMat;
+      windshieldExt.isPickable = false;
+
+      const rearGlass = MeshBuilder.CreateBox(
+        'chassis_rearGlass',
+        { width: halfW * 1.54, height: 0.46, depth: 0.04 },
+        scene,
+      );
+      rearGlass.parent = this.mesh;
+      rearGlass.position.set(0, halfH + 0.27, -halfL * 0.54 - 0.24);
+      rearGlass.rotation.x = 0.28;
+      rearGlass.material = glassMat;
+      rearGlass.isPickable = false;
+
+      for (const side of [-1, 1]) {
+        const sideGlass = MeshBuilder.CreateBox(
+          `chassis_sideGlass_${side < 0 ? 'L' : 'R'}`,
+          { width: 0.03, height: 0.42, depth: halfL * 0.94 },
+          scene,
+        );
+        sideGlass.parent = this.mesh;
+        sideGlass.position.set(side * (halfW * 0.84 + 0.005), halfH + 0.29, -0.22);
+        sideGlass.material = glassMat;
+        sideGlass.isPickable = false;
+      }
+
+      const frontGrille = MeshBuilder.CreateBox(
+        'chassis_grille',
+        { width: halfW * 1.12, height: 0.24, depth: 0.04 },
+        scene,
+      );
+      frontGrille.parent = this.mesh;
+      frontGrille.position.set(0, 0.04, halfL + 0.015);
+      frontGrille.material = trimMat;
+      frontGrille.isPickable = false;
+
+      for (const zSign of [-1, 1]) {
+        const bumper = MeshBuilder.CreateBox(
+          `chassis_bumper_${zSign > 0 ? 'F' : 'R'}`,
+          { width: halfW * 2.04, height: 0.16, depth: 0.12 },
+          scene,
+        );
+        bumper.parent = this.mesh;
+        bumper.position.set(0, -halfH + 0.08, zSign * (halfL + 0.03));
+        bumper.material = trimMat;
+        bumper.isPickable = false;
+      }
+
+      for (const side of [-1, 1]) {
+        const hl = MeshBuilder.CreateBox(
+          `chassis_headlight_${side < 0 ? 'L' : 'R'}`,
+          { width: 0.34, height: 0.2, depth: 0.04 },
+          scene,
+        );
+        hl.parent = this.mesh;
+        hl.position.set(side * (halfW - 0.24), 0.06, halfL + 0.018);
+        hl.material = headlightMat;
+        hl.isPickable = false;
+
+        const tl = MeshBuilder.CreateBox(
+          `chassis_taillight_${side < 0 ? 'L' : 'R'}`,
+          { width: 0.34, height: 0.16, depth: 0.04 },
+          scene,
+        );
+        tl.parent = this.mesh;
+        tl.position.set(side * (halfW - 0.26), 0.08, -halfL - 0.018);
+        tl.material = taillightMat;
+        tl.isPickable = false;
+      }
+
+      // Subtle wet-asphalt crimson taillight reflection pool behind rear bumper
+      const tailGlowMat = new StandardMaterial('chassisTailGlowMat', scene);
+      tailGlowMat.diffuseColor = Color3.Black();
+      tailGlowMat.specularColor = Color3.Black();
+      tailGlowMat.emissiveColor = new Color3(0.85, 0.1, 0.06);
+      tailGlowMat.alpha = 0.16;
+      tailGlowMat.disableLighting = true;
+      const tailGlow = MeshBuilder.CreateGround(
+        'chassis_tailGlow',
+        { width: 1.9, height: 2.8 },
+        scene,
+      );
+      tailGlow.parent = this.mesh;
+      tailGlow.position.set(0, -halfH - 0.32, -halfL - 1.55);
+      tailGlow.material = tailGlowMat;
+      tailGlow.isPickable = false;
 
       this.visualRoot = visualRoot;
       this.visualTransform = { position: visualRoot.position, rotation: visualRotation };
@@ -612,7 +746,7 @@ export class VehicleController implements IDisposable {
 
   dispose(): void {
     this.sync?.dispose();
-    this.mesh?.dispose();
+    this.mesh?.dispose(false, true);
     this.visualRoot?.dispose();
     this.world.removeRigidBody(this.body);
   }

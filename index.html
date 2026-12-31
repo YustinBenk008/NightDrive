@@ -20,9 +20,14 @@
         width: 100%;
         height: 100%;
         overflow: hidden;
-        background: #000;
-        color: #ccc;
-        font-family: 'Segoe UI', system-ui, sans-serif;
+        background: #090e18;
+        color: #dce7f7;
+        font-family:
+          'Inter',
+          'Segoe UI',
+          system-ui,
+          -apple-system,
+          sans-serif;
       }
       #app {
         width: 100%;
@@ -40,6 +45,7 @@
   <body>
     <div id="app">
       <canvas id="game-canvas"></canvas>
+      <div id="cinematic-vignette" aria-hidden="true"></div>
       <div id="camera-controls"></div>
       <div id="loading-screen"></div>
       <div id="error-screen"></div>

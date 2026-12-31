@@ -16,6 +16,9 @@ export interface CabinMaterialSet {
   readonly paper: StandardMaterial;
   readonly mirror: StandardMaterial;
   readonly hoodPaint: StandardMaterial;
+  readonly trim: StandardMaterial;
+  readonly handSkin: StandardMaterial;
+  readonly sleeve: StandardMaterial;
 }
 
 function rgb(r: number, g: number, b: number): Color3 {
@@ -28,11 +31,9 @@ function fromPalette(c: RgbColor): Color3 {
 
 /**
  * Creates a frozen record of {@link StandardMaterial} instances for the
- * placeholder cabin. All colours come from the config palette or are
- * hard-coded for non-palette surfaces. No textures — placeholder only.
- *
- * Materials are created once during construction; the returned record
- * is frozen so downstream code cannot accidentally mutate it.
+ * late-1980s Fogbound Midnight cabin. Subtle ambient/emissive fills keep the
+ * charcoal plastics, steering wheel, and hands legible in dim moonlight
+ * without washing out the nocturnal atmosphere.
  */
 export function createCabinMaterials(
   scene: Scene,
@@ -40,50 +41,73 @@ export function createCabinMaterials(
 ): Readonly<CabinMaterialSet> {
   const dashboard = new StandardMaterial('mat_dashboard', scene);
   dashboard.diffuseColor = fromPalette(palette.charcoal);
-  dashboard.specularColor = rgb(0.1, 0.1, 0.1);
-  dashboard.emissiveColor = rgb(0.015, 0.015, 0.018);
+  dashboard.specularColor = rgb(0.08, 0.09, 0.11);
+  dashboard.specularPower = 20;
+  dashboard.emissiveColor = rgb(0.025, 0.028, 0.036);
+
+  const trim = new StandardMaterial('mat_trim', scene);
+  trim.diffuseColor = rgb(0.04, 0.042, 0.048);
+  trim.specularColor = rgb(0.06, 0.07, 0.09);
+  trim.emissiveColor = rgb(0.015, 0.018, 0.024);
 
   const upholstery = new StandardMaterial('mat_upholstery', scene);
-  upholstery.diffuseColor = rgb(0.18, 0.17, 0.16);
+  upholstery.diffuseColor = rgb(0.14, 0.13, 0.13);
   upholstery.specularColor = Color3.Black();
 
   const radio = new StandardMaterial('mat_radio', scene);
-  radio.diffuseColor = rgb(0.03, 0.03, 0.035);
-  radio.specularColor = rgb(0.05, 0.05, 0.05);
+  radio.diffuseColor = rgb(0.025, 0.028, 0.034);
+  radio.specularColor = rgb(0.08, 0.08, 0.1);
+  radio.emissiveColor = rgb(0.012, 0.014, 0.018);
 
   const metal = new StandardMaterial('mat_metal', scene);
-  metal.diffuseColor = rgb(0.35, 0.34, 0.32);
-  metal.specularColor = rgb(0.6, 0.6, 0.55);
-  metal.specularPower = 32;
+  metal.diffuseColor = rgb(0.09, 0.095, 0.11);
+  metal.specularColor = rgb(0.24, 0.27, 0.33);
+  metal.specularPower = 36;
+  metal.emissiveColor = rgb(0.022, 0.026, 0.034);
 
   const amberInstrument = new StandardMaterial('mat_amberInstrument', scene);
   amberInstrument.diffuseColor = fromPalette(palette.amber);
-  amberInstrument.emissiveColor = fromPalette(palette.amberDim);
+  amberInstrument.emissiveColor = rgb(0.88, 0.84, 0.72);
   amberInstrument.specularColor = Color3.Black();
+  amberInstrument.disableLighting = true;
 
   const greenIndicator = new StandardMaterial('mat_greenIndicator', scene);
   greenIndicator.diffuseColor = rgb(0, 0.7, 0.15);
-  greenIndicator.emissiveColor = rgb(0, 0.25, 0.05);
+  greenIndicator.emissiveColor = rgb(0.15, 0.65, 0.28);
   greenIndicator.specularColor = Color3.Black();
+  greenIndicator.disableLighting = true;
 
   const redWarning = new StandardMaterial('mat_redWarning', scene);
-  redWarning.diffuseColor = rgb(0.8, 0, 0);
-  redWarning.emissiveColor = rgb(0.3, 0, 0);
+  redWarning.diffuseColor = rgb(0.85, 0.1, 0.08);
+  redWarning.emissiveColor = rgb(0.75, 0.15, 0.12);
   redWarning.specularColor = Color3.Black();
+  redWarning.disableLighting = true;
 
   const paper = new StandardMaterial('mat_paper', scene);
-  paper.diffuseColor = rgb(0.88, 0.84, 0.78);
-  paper.specularColor = rgb(0.05, 0.05, 0.05);
+  paper.diffuseColor = rgb(0.24, 0.23, 0.22);
+  paper.specularColor = rgb(0.02, 0.02, 0.02);
 
   const mirror = new StandardMaterial('mat_mirror', scene);
-  mirror.diffuseColor = rgb(0.1, 0.1, 0.12);
-  mirror.specularColor = rgb(0.7, 0.7, 0.75);
+  mirror.diffuseColor = rgb(0.08, 0.11, 0.16);
+  mirror.specularColor = rgb(0.65, 0.72, 0.85);
   mirror.specularPower = 64;
+  mirror.emissiveColor = rgb(0.04, 0.055, 0.08);
 
   const hoodPaint = new StandardMaterial('mat_hoodPaint', scene);
-  hoodPaint.diffuseColor = fromPalette(palette.charcoalHighlight);
-  hoodPaint.specularColor = rgb(0.3, 0.3, 0.32);
-  hoodPaint.specularPower = 24;
+  hoodPaint.diffuseColor = rgb(0.2, 0.09, 0.09);
+  hoodPaint.specularColor = rgb(0.32, 0.34, 0.4);
+  hoodPaint.specularPower = 38;
+  hoodPaint.emissiveColor = rgb(0.028, 0.016, 0.018);
+
+  const handSkin = new StandardMaterial('mat_handSkin', scene);
+  handSkin.diffuseColor = rgb(0.58, 0.44, 0.36);
+  handSkin.specularColor = rgb(0.08, 0.07, 0.06);
+  handSkin.emissiveColor = rgb(0.16, 0.125, 0.105);
+
+  const sleeve = new StandardMaterial('mat_sleeve', scene);
+  sleeve.diffuseColor = rgb(0.06, 0.065, 0.08);
+  sleeve.specularColor = Color3.Black();
+  sleeve.emissiveColor = rgb(0.02, 0.024, 0.032);
 
   const set: CabinMaterialSet = {
     dashboard,
@@ -96,6 +120,9 @@ export function createCabinMaterials(
     paper,
     mirror,
     hoodPaint,
+    trim,
+    handSkin,
+    sleeve,
   };
 
   return Object.freeze(set);
