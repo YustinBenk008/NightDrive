@@ -35,6 +35,11 @@ import { canTransition } from './ApplicationState';
 import { AudioManager } from '@/audio/AudioManager';
 import type { AudioFrameTelemetry } from '@/audio/AudioManager';
 import { defaultAudioConfig } from '@/config/audioConfig';
+import { defaultGameplayConfig } from '@/config/gameplayConfig';
+import { DeliveryBeaconVisual, GameplayController } from '@/gameplay';
+import { SaveSystem } from '@/persistence/SaveSystem';
+import { GameplayHudView } from '@/ui/gameplay/GameplayHudView';
+import { GameOverScreen } from '@/ui/gameplay/GameOverScreen';
 
 const GROUND_SIZE = 600;
 const GROUND_RECENTER_DISTANCE = 50;
@@ -50,6 +55,10 @@ export interface GameAppOptions {
     readonly subtitles: HTMLElement;
     readonly settings: HTMLElement;
     readonly audioDebug: HTMLElement;
+  };
+  readonly gameplayContainers?: {
+    readonly hud: HTMLElement;
+    readonly gameOver: HTMLElement;
   };
 }
 
@@ -78,6 +87,11 @@ export class GameApplication {
   private wheelDebug: WheelDebugRenderer | null = null;
   private physDebug: PhysicsDebugRenderer | null = null;
   private audio: AudioManager | null = null;
+  private saveSystem: SaveSystem | null = null;
+  private gameplay: GameplayController | null = null;
+  private deliveryBeacon: DeliveryBeaconVisual | null = null;
+  private gameplayHud: GameplayHudView | null = null;
+  private gameOverScreen: GameOverScreen | null = null;
 
   private lastFrameTime = 0;
   private lastFpsTime = 0;
@@ -221,6 +235,26 @@ export class GameApplication {
       this.audio = null;
     }
 
+    this.loadingScreen.setStatus('Initializing gameplay...');
+    this.saveSystem = new SaveSystem();
+    this.gameplay = new GameplayController({
+      network: this.roadNetwork!,
+      spawnPosition: defaultVehicleConfig.body.spawnPosition,
+      saveSystem: this.saveSystem,
+      config: defaultGameplayConfig,
+    });
+    this.deliveryBeacon = new DeliveryBeaconVisual(scene);
+    this.deliveryBeacon.setTarget(this.gameplay.getCurrentTarget()?.position ?? null);
+    if (this.options.gameplayContainers) {
+      this.gameplayHud = new GameplayHudView(this.options.gameplayContainers.hud);
+      this.gameOverScreen = new GameOverScreen(this.options.gameplayContainers.gameOver, {
+        onRestart: (): void => this.restartRun(),
+      });
+      const initialSnapshot = this.gameplay.getSnapshot();
+      this.gameplayHud.update(initialSnapshot);
+      this.gameOverScreen.update(initialSnapshot);
+    }
+
     this.setupRenderLoop();
     this.setupResizeHandler();
     this.setupPhysicsInput();
@@ -336,6 +370,16 @@ export class GameApplication {
         `${this.roadStreamer.loadedRenderSegmentCount}/${this.roadStreamer.getSegments().size}`;
     }
 
+    if (this.gameplay) {
+      const gp = this.gameplay.getSnapshot();
+      metrics['gpPhase'] = gp.phase;
+      metrics['gpTimer'] = `${gp.timerSeconds.toFixed(1)} s`;
+      metrics['gpScore'] = String(gp.score);
+      metrics['gpDist'] = `${(gp.distanceMeters / 1000).toFixed(2)} km`;
+      metrics['gpDeliveries'] = String(gp.deliveriesCompleted);
+      metrics['gpBest'] = String(gp.bestScore);
+    }
+
     // Camera metrics from the presentation layer
     const camMetrics = this.presentation?.getCameraMetrics();
     if (camMetrics) {
@@ -389,6 +433,9 @@ export class GameApplication {
       }
     };
 
+    take(this.gameOverScreen, (v) => v.dispose());
+    take(this.gameplayHud, (v) => v.dispose());
+    take(this.deliveryBeacon, (v) => v.dispose());
     take(this.debugPanel, (v) => v.dispose());
     take(this.physDebug, (v) => v.dispose());
     take(this.wheelDebug, (v) => v.dispose());
@@ -403,6 +450,11 @@ export class GameApplication {
 
     // Drop all internal references so a partially-initialized instance never
     // holds onto disposed resources and re-entry is harmless.
+    this.gameOverScreen = null;
+    this.gameplayHud = null;
+    this.deliveryBeacon = null;
+    this.gameplay = null;
+    this.saveSystem = null;
     this.debugPanel = null;
     this.physDebug = null;
     this.wheelDebug = null;
@@ -446,22 +498,22 @@ export class GameApplication {
 
         if (this.stepController && this.vehicle && this.physicsWorld) {
           const input = this.inputManager?.update(delta) ?? null;
-          this.lastInput = input;
+          const isGameOver = this.gameplay?.getPhase() === 'gameover';
+          const effectiveInput =
+            input && isGameOver
+              ? { ...input, throttle: 0, brake: 1, steer: 0, handbrake: true }
+              : input;
+          this.lastInput = effectiveInput;
 
           this.lastPhysResult = this.stepController.advance(delta, (fixedDt) => {
-            if (input) this.vehicle!.step(input, fixedDt);
+            if (effectiveInput) this.vehicle!.step(effectiveInput, fixedDt);
             this.physicsWorld!.step();
             this.vehicle!.captureAfterStep();
           });
 
-          if (input?.resetRequested) {
-            this.vehicle.reset();
-            this.inputManager?.reset();
-            this.stepController.reset();
-            this.presentation?.resetFilters();
-            this.audio?.reset();
-            this.roadStreamer?.preload(defaultVehicleConfig.body.spawnPosition);
-            this.recenterGround(0, 0);
+          const didReset = Boolean(input?.resetRequested);
+          if (didReset) {
+            this.restartRun();
           }
 
           // Interpolation (wheels are now handled by VehiclePresentation)
@@ -482,13 +534,44 @@ export class GameApplication {
             this.recenterGround(vState.position.x, vState.position.z);
           }
 
+          // Phase 7 gameplay loop: deliveries, timer, scoring, rollover & game over
+          if (this.gameplay && !didReset) {
+            const basis = computeLocalVectors(vState.rotation);
+            const gpSnapshot = this.gameplay.update(
+              {
+                position: vState.position,
+                forward: basis.forward,
+                speedMps: this.vehicle.getMotionState().speedMetersPerSecond,
+                throttle: effectiveInput?.throttle ?? 0,
+                upsideDown: vState.upsideDown,
+              },
+              delta,
+            );
+            if (gpSnapshot.lastEvent === 'delivery_completed') {
+              this.deliveryBeacon?.setTarget(this.gameplay.getCurrentTarget()?.position ?? null);
+            }
+            if (gpSnapshot.lastEvent === 'game_over') {
+              if (document.pointerLockElement && document.exitPointerLock) {
+                document.exitPointerLock();
+              }
+            }
+            this.gameplayHud?.update(gpSnapshot);
+            this.gameOverScreen?.update(gpSnapshot);
+          }
+          this.deliveryBeacon?.update(now / 1000);
+
           // Presentation update: cabin, instruments, camera, overlay, debug
           if (this.lastPhysResult) {
-            this.presentation?.update(this.lastPhysResult, delta, now / 1000, input?.throttle ?? 0);
+            this.presentation?.update(
+              this.lastPhysResult,
+              delta,
+              now / 1000,
+              effectiveInput?.throttle ?? 0,
+            );
           }
 
           // Audio update: listener sync, engine loops, collision sensing, subtitles
-          if (this.audio && this.lastPhysResult && input) {
+          if (this.audio && this.lastPhysResult && effectiveInput) {
             const cameraTransform = this.presentation?.getActiveCameraTransform();
             const cameraMode = this.presentation?.getCameraMode() ?? 'driver';
             this.audio.handleInput(this.presentation?.getLastCameraInput() ?? undefined);
@@ -502,9 +585,9 @@ export class GameApplication {
                 motion: this.vehicle.getMotionState(),
                 wheelStates: this.vehicle.getWheelStates(),
                 input: {
-                  throttle: input.throttle,
-                  brake: input.brake,
-                  handbrake: input.handbrake ?? false,
+                  throttle: effectiveInput.throttle,
+                  brake: effectiveInput.brake,
+                  handbrake: effectiveInput.handbrake ?? false,
                 },
                 cameraMode,
                 velocity: {
@@ -595,6 +678,23 @@ export class GameApplication {
     };
     document.addEventListener('keydown', handler);
     this.disposables.addCallback(() => document.removeEventListener('keydown', handler));
+  }
+
+  private restartRun(): void {
+    this.vehicle?.reset();
+    this.inputManager?.reset();
+    this.stepController?.reset();
+    this.presentation?.resetFilters();
+    this.audio?.reset();
+    this.roadStreamer?.preload(defaultVehicleConfig.body.spawnPosition);
+    this.recenterGround(0, 0);
+    if (this.gameplay) {
+      this.gameplay.resetRun(defaultVehicleConfig.body.spawnPosition);
+      this.deliveryBeacon?.setTarget(this.gameplay.getCurrentTarget()?.position ?? null);
+      const snapshot = this.gameplay.getSnapshot();
+      this.gameplayHud?.update(snapshot);
+      this.gameOverScreen?.update(snapshot);
+    }
   }
 
   private recenterGround(x: number, z: number): void {

@@ -27,6 +27,10 @@ async function bootstrap(): Promise<void> {
       settings: getRequiredElement<HTMLElement>('audio-settings'),
       audioDebug: getRequiredElement<HTMLElement>('audio-debug'),
     },
+    gameplayContainers: {
+      hud: getRequiredElement<HTMLElement>('gameplay-hud'),
+      gameOver: getRequiredElement<HTMLElement>('game-over'),
+    },
   };
 
   const app = new GameApplication(options);

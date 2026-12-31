@@ -80,12 +80,12 @@ src/
 ├── app/          # Application core (state machine, GameApplication, VehiclePresentation)
 ├── audio/        # Audio engine adapter, buses, vehicle/environment audio, listener sync
 ├── camera/       # Driver camera, head look, motion, shake, input, manager
-├── config/       # Game configuration and tuning (incl. audioConfig, hudConfig)
+├── config/       # Game configuration and tuning (audio, camera, road, gameplay, hud)
 ├── debug/        # Dev-only debug panels and tools
-├── gameplay/     # Gameplay systems (future)
+├── gameplay/     # Phase 7 gameplay loop (DeliveryPlanner, GameplayController, DeliveryBeaconVisual)
 ├── input/        # Smoothed input (InputManager, InputSmoother)
 ├── narrative/    # Narrative engine (future)
-├── persistence/  # Save system (future)
+├── persistence/  # Versioned localStorage SaveSystem (records & lifetime stats)
 ├── physics/      # Rapier physics (fixed timestep)
 ├── rendering/    # Babylon.js rendering layer
 │   ├── engine/   # Engine factory (WebGPU/WebGL)
@@ -94,11 +94,19 @@ src/
 │   ├── vehicle/  # Cabin visuals, instruments, steering wheel
 │   └── lifecycle/# DisposableStore
 ├── road/         # Procedural Bézier road generator, mesh/physics builders, tile streaming
-└── ui/           # LoadingScreen, ErrorScreen, CameraControlsOverlay, HUD, audio UI,
-                  # subtitles, styles
+└── ui/           # LoadingScreen, ErrorScreen, CameraControlsOverlay, HUD, gameplay HUD,
+                  # game-over screen, audio UI, subtitles, styles
 ```
 
 ## Status
+
+**Phase 7 — Gameplay Loop** _(complete)_
+
+- [x] Deterministic roadside delivery planner (`DeliveryPlanner`) over the streamed road network
+- [x] Pure `GameplayController` state machine (`ready` → `active` → `gameover`) with countdown timer, distance/delivery/time-bonus scoring, and rollover grace window
+- [x] Lightweight 3D emissive delivery beacon (`DeliveryBeaconVisual`) with pulsing ground ring
+- [x] Top-center `GameplayHudView` (timer, score, distance, deliveries, compass bearing arrow, rollover warning) and `GameOverScreen` overlay with `NUEVO RÉCORD` badge and restart action
+- [x] Versioned `localStorage` `SaveSystem` (`nightdrive:save:v1`) storing best score/distance/deliveries and lifetime totals with corruption resilience
 
 **Phase 6 — Procedural Road Generator & Tile Streaming** _(complete)_
 
@@ -164,7 +172,7 @@ src/
 
 ## Next
 
-- **Phase 7 — Gameplay Loop**: _Night runner mechanics, deliveries/timer, distance scoring, game-over screen, save system_
+- **Phase 8 — Narrative Engine & Horror Events**: _Synchronized radio/recording stories, road-triggered atmospheric anomalies, final art & audio integration_
 
 ## Known Issues
 
