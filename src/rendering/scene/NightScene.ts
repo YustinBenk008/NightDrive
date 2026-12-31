@@ -2,6 +2,8 @@ import { Scene } from '@babylonjs/core/scene';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
 import { Vector3, Matrix, Quaternion } from '@babylonjs/core/Maths/math.vector';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder';
+import '@babylonjs/core/Meshes/thinInstanceMesh';
+import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight';
 import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight';
@@ -13,7 +15,15 @@ import type { IDisposable } from '@/rendering/lifecycle/DisposableStore';
 import { computeLocalVectors } from '@/vehicle/VehicleMath';
 import type { Vec3, Quat } from '@/vehicle/VehicleMath';
 import { defaultRoadNetwork, ROAD_THICKNESS } from '@/config/roadConfig';
-import type { RoadSegment } from '@/config/roadConfig';
+import type { RoadSegment as LegacyRoadSegment } from '@/config/roadConfig';
+import {
+  computeRightNormalXZ,
+  computeTangent,
+  createRoadMeshBuilder,
+  isOnRoad as isOnProceduralRoad,
+  sampleBezier,
+} from '@/road';
+import type { RoadNetwork, RoadSegment as ProceduralRoadSegment } from '@/road';
 
 export interface NightSceneConfig {
   readonly groundSize: number;
@@ -22,6 +32,12 @@ export interface NightSceneConfig {
   readonly groundColor: Color3;
   readonly fogDensity: number;
   readonly fogColor: Color3;
+}
+
+export interface ProceduralSceneRoadOptions {
+  readonly network: RoadNetwork;
+  /** When true, road meshes/dividers are streamed externally by RoadStreamingManager. */
+  readonly streamed?: boolean;
 }
 
 const DEFAULT: NightSceneConfig = {
@@ -44,9 +60,11 @@ const LAMP_OFFSET = 7.5;
 const LAMP_HEIGHT = 5;
 const LAMP_RANGE = 38;
 const LAMP_INTENSITY = 2.2;
+const MAX_PROCEDURAL_LAMPS = 64;
 
 const TREE_SPACING = 9;
 const TREE_OFFSET = 2.5;
+const MAX_PROCEDURAL_TREES = 700;
 
 // Distance culling for street-lamp point lights, with hysteresis so a
 // switching edge does not flicker the lights while the car drives past.
@@ -66,6 +84,9 @@ export class NightScene implements IDisposable {
   private readonly scene: Scene;
   private readonly hlL: SpotLight;
   private readonly hlR: SpotLight;
+  private readonly roadMat: StandardMaterial;
+  private readonly divMat: StandardMaterial;
+  private groundMesh: Mesh | null = null;
   private readonly lampLights: Array<{
     light: PointLight;
     x: number;
@@ -77,6 +98,7 @@ export class NightScene implements IDisposable {
     engine: AbstractEngine,
     graphicsConfig: GraphicsConfig,
     sceneConfig?: Partial<NightSceneConfig>,
+    proceduralRoads?: ProceduralSceneRoadOptions,
   ): NightScene {
     const cfg = { ...DEFAULT, ...sceneConfig };
 
@@ -89,24 +111,63 @@ export class NightScene implements IDisposable {
       scene.fogColor = cfg.fogColor;
     }
 
-    const instance = new NightScene(scene);
+    const instance = new NightScene(scene, cfg);
     instance.addLighting(scene);
     instance.addGround(scene, cfg);
-    instance.addRoads(scene, cfg);
-    instance.addStreetLamps(scene);
-    instance.addTrees(scene);
+
+    if (proceduralRoads) {
+      const segments = Array.from(proceduralRoads.network.segments.values());
+      if (!proceduralRoads.streamed) {
+        const builder = createRoadMeshBuilder(instance.roadMat, instance.divMat);
+        builder.buildSegmentMeshes(segments, scene);
+        builder.buildDividerMesh(segments, scene);
+      }
+      instance.addProceduralStreetLamps(scene, segments);
+      instance.addProceduralTrees(scene, segments, proceduralRoads.network.seed);
+    } else {
+      instance.addRoads(scene);
+      instance.addStreetLamps(scene);
+      instance.addTrees(scene);
+    }
 
     return instance;
   }
 
-  private constructor(scene: Scene) {
+  private constructor(scene: Scene, cfg: NightSceneConfig) {
     this.scene = scene;
     this.hlL = createHeadlight('headlightL', scene);
     this.hlR = createHeadlight('headlightR', scene);
+
+    this.roadMat = new StandardMaterial('roadMat', scene);
+    this.roadMat.diffuseColor = cfg.roadColor;
+    // Slightly reflective so headlights and moonlight read the surface.
+    this.roadMat.specularColor = new Color3(0.28, 0.28, 0.32);
+    this.roadMat.specularPower = 32;
+    this.roadMat.ambientColor = cfg.roadColor.scale(0.6);
+
+    this.divMat = new StandardMaterial('divMat', scene);
+    this.divMat.diffuseColor = new Color3(0.85, 0.8, 0.15);
+    this.divMat.specularColor = Color3.Black();
+    this.divMat.emissiveColor = new Color3(0.45, 0.4, 0.05);
   }
 
   get(): Scene {
     return this.scene;
+  }
+
+  getRoadMaterial(): StandardMaterial {
+    return this.roadMat;
+  }
+
+  getDividerMaterial(): StandardMaterial {
+    return this.divMat;
+  }
+
+  /** Recenters the dynamic ground mesh beneath the player for unbounded driving. */
+  updateGroundPosition(x: number, z: number): void {
+    if (!this.groundMesh) return;
+    this.groundMesh.position.x = x;
+    this.groundMesh.position.z = z;
   }
 
   /**
@@ -157,21 +218,10 @@ export class NightScene implements IDisposable {
     mat.specularColor = Color3.Black();
     mat.ambientColor = cfg.groundColor.scale(0.6);
     ground.material = mat;
+    this.groundMesh = ground;
   }
 
-  private addRoads(scene: Scene, cfg: NightSceneConfig): void {
-    const roadMat = new StandardMaterial('roadMat', scene);
-    roadMat.diffuseColor = cfg.roadColor;
-    // Slightly reflective so headlights and moonlight read the surface.
-    roadMat.specularColor = new Color3(0.28, 0.28, 0.32);
-    roadMat.specularPower = 32;
-    roadMat.ambientColor = cfg.roadColor.scale(0.6);
-
-    const divMat = new StandardMaterial('divMat', scene);
-    divMat.diffuseColor = new Color3(0.85, 0.8, 0.15);
-    divMat.specularColor = Color3.Black();
-    divMat.emissiveColor = new Color3(0.45, 0.4, 0.05);
-
+  private addRoads(scene: Scene): void {
     for (const segment of defaultRoadNetwork) {
       const alongZ = segment.axis === 'z';
       const road = MeshBuilder.CreateBox(
@@ -183,14 +233,14 @@ export class NightScene implements IDisposable {
       );
       road.position = new Vector3(segment.x, ROAD_THICKNESS / 2, segment.z);
       road.receiveShadows = true;
-      road.material = roadMat;
+      road.material = this.roadMat;
 
-      this.addDividerLine(scene, segment, divMat);
+      this.addDividerLine(scene, segment, this.divMat);
     }
   }
 
   /** Dashed centre line along a segment's driving axis via thin instances. */
-  private addDividerLine(scene: Scene, segment: RoadSegment, divMat: StandardMaterial): void {
+  private addDividerLine(scene: Scene, segment: LegacyRoadSegment, divMat: StandardMaterial): void {
     const alongZ = segment.axis === 'z';
     const step = 4;
     const count = Math.floor(segment.length / step);
@@ -348,6 +398,138 @@ export class NightScene implements IDisposable {
         const x = alongZ ? segment.x + cross : segment.x + along + jitter * 0.5;
         const z = alongZ ? segment.z + along : segment.z + cross;
         if (isOnRoad(x, z, margin)) continue;
+
+        const height = 2.5 + rand() * 2.5;
+        const bottom = 1.4 + rand() * 0.8;
+        const rotationY = rand() * Math.PI * 2;
+
+        trunkMatrices.push(buildComposeMatrix(new Vector3(x, 0.45, z), rotationY));
+        foliageMatrices.push(
+          buildComposeMatrix(new Vector3(x, 0.9 + height / 2, z), rotationY, {
+            x: bottom,
+            y: height,
+            z: bottom,
+          }),
+        );
+      }
+    }
+
+    if (trunkMatrices.length > 0) {
+      trunkMaster.thinInstanceAdd(trunkMatrices);
+    }
+    if (foliageMatrices.length > 0) {
+      foliageMaster.thinInstanceAdd(foliageMatrices);
+    }
+  }
+
+  /** Street lamps placed along generated road centerlines with distance culling. */
+  private addProceduralStreetLamps(scene: Scene, segments: readonly ProceduralRoadSegment[]): void {
+    const poleMat = new StandardMaterial('poleMat', scene);
+    poleMat.diffuseColor = new Color3(0.2, 0.2, 0.2);
+    poleMat.specularColor = new Color3(0.1, 0.1, 0.1);
+    poleMat.ambientColor = new Color3(0.1, 0.1, 0.1);
+
+    const bulbMat = new StandardMaterial('lampBulbMat', scene);
+    bulbMat.diffuseColor = new Color3(1.0, 0.95, 0.75);
+    bulbMat.emissiveColor = new Color3(1.0, 0.9, 0.6);
+
+    const positions: Array<[number, number]> = [];
+    let sideToggle = 1;
+    for (const segment of segments) {
+      if (positions.length >= MAX_PROCEDURAL_LAMPS) break;
+      const count = Math.max(1, Math.floor(segment.length / LAMP_SPACING));
+      const offset = segment.width / 2 + LAMP_OFFSET;
+
+      for (let i = 0; i < count && positions.length < MAX_PROCEDURAL_LAMPS; i++) {
+        const t = (i + 0.5) / count;
+        const pt = sampleBezier(segment.controlPoints, t);
+        const tangent = computeTangent(segment.controlPoints, t);
+        const right = computeRightNormalXZ(tangent);
+        const x = pt.x + right.x * sideToggle * offset;
+        const z = pt.z + right.z * sideToggle * offset;
+        sideToggle = -sideToggle;
+        if (isOnProceduralRoad(x, z, segments, 1.0)) continue;
+        positions.push([x, z]);
+      }
+    }
+
+    positions.forEach(([x, z], index) => {
+      const pole = MeshBuilder.CreateCylinder(
+        `lamp_${index}`,
+        { height: LAMP_HEIGHT, diameter: 0.18 },
+        scene,
+      );
+      pole.position = new Vector3(x, LAMP_HEIGHT / 2, z);
+      pole.material = poleMat;
+
+      const bulb = MeshBuilder.CreateSphere(`lampBulb_${index}`, { diameter: 0.3 }, scene);
+      bulb.position = new Vector3(x, LAMP_HEIGHT - 0.4, z);
+      bulb.material = bulbMat;
+
+      const light = new PointLight(
+        `lampLight_${index}`,
+        new Vector3(x, LAMP_HEIGHT - 1.2, z),
+        scene,
+      );
+      light.intensity = LAMP_INTENSITY;
+      light.range = LAMP_RANGE;
+      light.diffuse = new Color3(1.0, 0.85, 0.6);
+      light.setEnabled(false);
+      this.lampLights.push({ light, x, z, on: false });
+    });
+  }
+
+  /** Conifer trees placed deterministically along procedural road edges via thin instances. */
+  private addProceduralTrees(
+    scene: Scene,
+    segments: readonly ProceduralRoadSegment[],
+    seed: number,
+  ): void {
+    const trunkMat = new StandardMaterial('treeTrunkMat', scene);
+    trunkMat.diffuseColor = new Color3(0.12, 0.07, 0.04);
+    trunkMat.specularColor = Color3.Black();
+    trunkMat.ambientColor = new Color3(0.06, 0.035, 0.02);
+
+    const foliageMat = new StandardMaterial('treeFoliageMat', scene);
+    foliageMat.diffuseColor = new Color3(0.06, 0.13, 0.04);
+    foliageMat.specularColor = Color3.Black();
+    foliageMat.ambientColor = new Color3(0.04, 0.08, 0.03);
+
+    const trunkMaster = MeshBuilder.CreateCylinder(
+      'treeTrunkMaster',
+      { height: 0.9, diameter: 0.25 },
+      scene,
+    );
+    trunkMaster.material = trunkMat;
+
+    const foliageMaster = MeshBuilder.CreateCylinder(
+      'treeFoliageMaster',
+      { height: 1, diameterBottom: 1, diameterTop: 0, tessellation: 6 },
+      scene,
+    );
+    foliageMaster.material = foliageMat;
+
+    const rand = seededRandom(seed ^ 0x5eed);
+    const margin = 1.2;
+    const trunkMatrices: Matrix[] = [];
+    const foliageMatrices: Matrix[] = [];
+
+    for (const segment of segments) {
+      if (trunkMatrices.length >= MAX_PROCEDURAL_TREES) break;
+      const halfWidth = segment.width / 2;
+      const count = Math.floor(segment.length / TREE_SPACING);
+
+      for (let i = 0; i < count && trunkMatrices.length < MAX_PROCEDURAL_TREES; i++) {
+        const t = Math.min(Math.max((i + rand()) / Math.max(count, 1), 0), 1);
+        const pt = sampleBezier(segment.controlPoints, t);
+        const tangent = computeTangent(segment.controlPoints, t);
+        const right = computeRightNormalXZ(tangent);
+
+        const side = i % 2 === 0 ? -1 : 1;
+        const cross = side * (halfWidth + TREE_OFFSET + rand() * 3.5);
+        const x = pt.x + right.x * cross;
+        const z = pt.z + right.z * cross;
+        if (isOnProceduralRoad(x, z, segments, margin)) continue;
 
         const height = 2.5 + rand() * 2.5;
         const bottom = 1.4 + rand() * 0.8;

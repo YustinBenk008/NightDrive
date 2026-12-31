@@ -11,13 +11,20 @@ import { defaultPhysicsConfig } from '@/config/physicsConfig';
 import { PhysicsWorld } from '@/physics/PhysicsWorld';
 import { PhysicsStepController } from '@/physics/PhysicsStepController';
 import { PhysicsDebugRenderer } from '@/physics/PhysicsDebugRenderer';
-import { CollisionGroups, interactionGroups } from '@/physics/collision/CollisionGroups';
 import { VehicleController } from '@/vehicle/VehicleController';
 import { defaultVehicleConfig } from '@/config/vehicleConfig';
 import { InputManager } from '@/input/InputManager';
 import { WheelDebugRenderer } from '@/debug/WheelDebugRenderer';
 import { computeLocalVectors, clamp } from '@/vehicle/VehicleMath';
-import { defaultRoadNetwork, roadHalfExtents, ROAD_THICKNESS } from '@/config/roadConfig';
+import {
+  createBabylonRapierRoadStreamer,
+  createRoadMeshBuilder,
+  createRoadPhysicsMaker,
+  defaultProceduralRoadConfig,
+  defaultStreamingConfig,
+  generateRoadNetwork,
+} from '@/road';
+import type { RoadNetwork, RoadPhysicsMaker, RoadStreamingManager } from '@/road';
 import { createVehiclePresentation } from './VehiclePresentation';
 import type { VehiclePresentation } from './VehiclePresentation';
 import { defaultCameraConfig } from '@/config/cameraConfig';
@@ -28,6 +35,9 @@ import { canTransition } from './ApplicationState';
 import { AudioManager } from '@/audio/AudioManager';
 import type { AudioFrameTelemetry } from '@/audio/AudioManager';
 import { defaultAudioConfig } from '@/config/audioConfig';
+
+const GROUND_SIZE = 600;
+const GROUND_RECENTER_DISTANCE = 50;
 
 export interface GameAppOptions {
   readonly canvas: HTMLCanvasElement;
@@ -56,6 +66,12 @@ export class GameApplication {
 
   private physicsWorld: PhysicsWorld | null = null;
   private stepController!: PhysicsStepController;
+  private roadNetwork: RoadNetwork | null = null;
+  private roadPhysicsMaker: RoadPhysicsMaker | null = null;
+  private groundBody: RAPIER.RigidBody | null = null;
+  private groundCenterX = 0;
+  private groundCenterZ = 0;
+  private roadStreamer: RoadStreamingManager | null = null;
   private vehicle: VehicleController | null = null;
   private inputManager: InputManager | null = null;
   private presentation: VehiclePresentation | null = null;
@@ -107,36 +123,14 @@ export class GameApplication {
         pCfg.maxAccumulatedTime,
       );
 
-      const world = this.physicsWorld.getRaw();
-      // The static environment (ground + roads) is the WORLD collision group,
-      // and only ever interacts with the VEHICLE (the chassis). Explicit
-      // groups keep future dynamic objects from colliding with the world
-      // geometry unintentionally and make ray filters cheap.
-      const worldGroups = interactionGroups(
-        CollisionGroups.WORLD,
-        CollisionGroups.VEHICLE | CollisionGroups.TRIGGER,
+      this.roadNetwork = generateRoadNetwork(defaultProceduralRoadConfig);
+      this.roadPhysicsMaker = createRoadPhysicsMaker(RAPIER);
+      this.groundBody = this.roadPhysicsMaker.createGroundCollider(
+        this.physicsWorld.getRaw(),
+        GROUND_SIZE,
       );
-
-      const groundBody = world.createRigidBody(
-        RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0),
-      );
-      const groundCollider = world.createCollider(
-        RAPIER.ColliderDesc.cuboid(300, 0.25, 300),
-        groundBody,
-      );
-      groundCollider.setCollisionGroups(worldGroups);
-
-      for (const segment of defaultRoadNetwork) {
-        const half = roadHalfExtents(segment);
-        const roadBody = world.createRigidBody(
-          RAPIER.RigidBodyDesc.fixed().setTranslation(segment.x, ROAD_THICKNESS / 2, segment.z),
-        );
-        const roadCollider = world.createCollider(
-          RAPIER.ColliderDesc.cuboid(half.x, half.y, half.z),
-          roadBody,
-        );
-        roadCollider.setCollisionGroups(worldGroups);
-      }
+      this.groundCenterX = 0;
+      this.groundCenterZ = 0;
     } catch (err: unknown) {
       this.fail(`Physics: ${err instanceof Error ? err.message : String(err)}`);
       return;
@@ -144,16 +138,36 @@ export class GameApplication {
 
     this.loadingScreen.setStatus('Creating scene...');
     try {
-      this.nightScene = NightScene.create(this.engineRuntime!.engine, this.graphicsConfig);
+      this.nightScene = NightScene.create(
+        this.engineRuntime!.engine,
+        this.graphicsConfig,
+        { groundSize: GROUND_SIZE },
+        { network: this.roadNetwork!, streamed: true },
+      );
       this.engineRuntime!.engine.resize();
     } catch (err: unknown) {
       this.fail(`Scene: ${err instanceof Error ? err.message : String(err)}`);
       return;
     }
 
-    this.loadingScreen.setStatus('Creating vehicle...');
+    this.loadingScreen.setStatus('Streaming roads...');
     const scene = this.nightScene!.get();
     const world = this.physicsWorld!.getRaw();
+    const meshFactory = createRoadMeshBuilder(
+      this.nightScene!.getRoadMaterial(),
+      this.nightScene!.getDividerMaterial(),
+    );
+    this.roadStreamer = createBabylonRapierRoadStreamer({
+      network: this.roadNetwork!,
+      scene,
+      world,
+      meshFactory,
+      physicsMaker: this.roadPhysicsMaker!,
+      config: defaultStreamingConfig,
+    });
+    this.roadStreamer.preload(defaultVehicleConfig.body.spawnPosition);
+
+    this.loadingScreen.setStatus('Creating vehicle...');
     this.vehicle = new VehicleController(world, scene, defaultVehicleConfig, {
       sleepEnabled: defaultPhysicsConfig.sleepEnabled,
       ccdEnabled: true,
@@ -315,6 +329,13 @@ export class GameApplication {
     }
     metrics['physDebug'] = this.physDebug?.isEnabled() ? 'on' : 'off';
 
+    if (this.roadStreamer) {
+      metrics['roadTiles'] =
+        `${this.roadStreamer.tilesInRender.length}r/${this.roadStreamer.tilesInPhysics.length}p`;
+      metrics['roadSegs'] =
+        `${this.roadStreamer.loadedRenderSegmentCount}/${this.roadStreamer.getSegments().size}`;
+    }
+
     // Camera metrics from the presentation layer
     const camMetrics = this.presentation?.getCameraMetrics();
     if (camMetrics) {
@@ -373,6 +394,7 @@ export class GameApplication {
     take(this.wheelDebug, (v) => v.dispose());
     take(this.inputManager, (v) => v.dispose());
     take(this.vehicle, (v) => v.dispose());
+    take(this.roadStreamer, (v) => v.dispose());
     take(this.audio, (v) => v.dispose());
     take(this.presentation, (v) => v.dispose());
     take(this.physicsWorld, (v) => v.dispose());
@@ -386,6 +408,10 @@ export class GameApplication {
     this.wheelDebug = null;
     this.inputManager = null;
     this.vehicle = null;
+    this.roadStreamer = null;
+    this.roadNetwork = null;
+    this.roadPhysicsMaker = null;
+    this.groundBody = null;
     this.audio = null;
     this.presentation = null;
     this.physicsWorld = null;
@@ -434,6 +460,8 @@ export class GameApplication {
             this.stepController.reset();
             this.presentation?.resetFilters();
             this.audio?.reset();
+            this.roadStreamer?.preload(defaultVehicleConfig.body.spawnPosition);
+            this.recenterGround(0, 0);
           }
 
           // Interpolation (wheels are now handled by VehiclePresentation)
@@ -441,9 +469,18 @@ export class GameApplication {
             this.vehicle.applyInterpolation(this.lastPhysResult.interpolationAlpha);
           }
 
-          // Headlights track the chassis so the road ahead stays lit.
+          // Headlights track the chassis; road tiles & dynamic ground stream around it.
           const vState = this.vehicle.getState();
           this.nightScene?.updateVehicleLights(vState.position, vState.rotation);
+          this.roadStreamer?.update(vState.position);
+          if (
+            Math.hypot(
+              vState.position.x - this.groundCenterX,
+              vState.position.z - this.groundCenterZ,
+            ) > GROUND_RECENTER_DISTANCE
+          ) {
+            this.recenterGround(vState.position.x, vState.position.z);
+          }
 
           // Presentation update: cabin, instruments, camera, overlay, debug
           if (this.lastPhysResult) {
@@ -558,5 +595,14 @@ export class GameApplication {
     };
     document.addEventListener('keydown', handler);
     this.disposables.addCallback(() => document.removeEventListener('keydown', handler));
+  }
+
+  private recenterGround(x: number, z: number): void {
+    this.groundCenterX = x;
+    this.groundCenterZ = z;
+    this.nightScene?.updateGroundPosition(x, z);
+    if (this.groundBody && this.roadPhysicsMaker) {
+      this.roadPhysicsMaker.recenterGroundCollider(this.groundBody, { x, y: 0, z });
+    }
   }
 }

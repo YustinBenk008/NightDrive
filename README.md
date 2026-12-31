@@ -93,11 +93,21 @@ src/
 │   ├── camera/   # DebugCameraController
 │   ├── vehicle/  # Cabin visuals, instruments, steering wheel
 │   └── lifecycle/# DisposableStore
+├── road/         # Procedural Bézier road generator, mesh/physics builders, tile streaming
 └── ui/           # LoadingScreen, ErrorScreen, CameraControlsOverlay, HUD, audio UI,
                   # subtitles, styles
 ```
 
 ## Status
+
+**Phase 6 — Procedural Road Generator & Tile Streaming** _(complete)_
+
+- [x] Deterministic Mulberry32 road generator (`straight`, C1 cubic Bézier `curve`, T-`junction` branches)
+- [x] Pure Bézier math (`sampleBezier`, tangents, arc length, XZ normals, road occupancy)
+- [x] Babylon.js `RoadMeshBuilder` (box straights, 32-sample ribbons, thin-instanced centerline dividers)
+- [x] Rapier `RoadPhysicsMaker` (cuboid straights, 24-sample upward-facing trimesh curves, dynamic ground collider)
+- [x] Tile-based `RoadStreamingManager` (50m tiles, 200m render / 300m physics radii, ref-counted segments, per-frame load/unload budgets)
+- [x] Dynamic ground recentering + procedural roadside street lamps and thin-instanced trees
 
 **Phase 5 — Audio, HUD, and Subtitles** _(complete)_
 
@@ -154,7 +164,6 @@ src/
 
 ## Next
 
-- **Phase 6 — Procedural Road Generator**: _Bézier-based road segments, tile-based streaming, dynamic ground plane, deterministic seed generation_ (see `docs/superpowers/specs/2026-08-03-procedural-road-generator-design.md`)
 - **Phase 7 — Gameplay Loop**: _Night runner mechanics, deliveries/timer, distance scoring, game-over screen, save system_
 
 ## Known Issues

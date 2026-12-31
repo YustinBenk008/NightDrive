@@ -1,6 +1,6 @@
 /**
- * Road network layout shared by the visual scene and the physics colliders so
- * the drivable surface and the rendered road always match.
+ * Legacy static road network layout retained for unit-test compatibility.
+ * Production road generation and tile streaming now live in `src/road/`.
  *
  * A segment is a straight strip centered at (x, z) whose `length` runs along
  * the given `axis`. Width is the cross-strip extent. Segments may intersect;
