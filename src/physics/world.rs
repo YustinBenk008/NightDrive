@@ -6,6 +6,9 @@ use crate::road::{
     RoadSegmentType, ROAD_THICKNESS,
 };
 
+pub const PHYSICS_DT: f32 = 1.0 / 120.0;
+const GROUND_BODY_Y: f32 = -0.17; // + 0.25 half-height -> +0.08 surface (4cm below road top 0.12)
+
 pub const GROUP_WORLD: Group = Group::GROUP_1;
 pub const GROUP_VEHICLE: Group = Group::GROUP_2;
 
@@ -57,7 +60,7 @@ impl PhysicsWorld {
         let mut world = Self {
             gravity: vector![0.0, -9.81, 0.0],
             integration_parameters: IntegrationParameters {
-                dt: 1.0 / 60.0,
+                dt: PHYSICS_DT,
                 ..Default::default()
             },
             physics_pipeline: PhysicsPipeline::new(),
@@ -73,10 +76,10 @@ impl PhysicsWorld {
             ground_body: RigidBodyHandle::invalid(),
         };
 
-        // Large recenterable ground plane below the road surface.
+        // Large recenterable ground plane gently below the road surface (no cliff drop).
         let ground_body = world
             .rigid_body_set
-            .insert(RigidBodyBuilder::fixed().translation(vector![0.0, -0.5, 0.0]));
+            .insert(RigidBodyBuilder::fixed().translation(vector![0.0, GROUND_BODY_Y, 0.0]));
         let ground_collider = ColliderBuilder::cuboid(450.0, 0.25, 450.0)
             .collision_groups(world_collision_groups())
             .friction(0.75)
@@ -98,7 +101,7 @@ impl PhysicsWorld {
 
     pub fn add_road_segment_collider(&mut self, segment: &RoadSegment) {
         if segment.segment_type == RoadSegmentType::Curve {
-            let samples = 20usize;
+            let samples = 24usize;
             let half_w = segment.width * 0.5;
             let mut vertices: Vec<Point<f32>> = Vec::with_capacity((samples + 1) * 2);
             let mut indices: Vec<[u32; 3]> = Vec::with_capacity(samples * 2);
@@ -159,7 +162,7 @@ impl PhysicsWorld {
 
     pub fn recenter_ground(&mut self, x: f32, z: f32) {
         if let Some(body) = self.rigid_body_set.get_mut(self.ground_body) {
-            body.set_translation(vector![x, -0.5, z], true);
+            body.set_translation(vector![x, GROUND_BODY_Y, z], true);
         }
     }
 

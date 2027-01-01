@@ -28,7 +28,7 @@ impl Default for CameraRigState {
             head_yaw: 0.0,
             head_pitch: 0.0,
             reduced_motion: false,
-            vibration_enabled: true,
+            vibration_enabled: false,
             smooth_pitch: 0.0,
             smooth_roll: 0.0,
             chase_pos: Vec3::new(0.0, 2.8, 12.0),
@@ -44,17 +44,17 @@ pub fn spawn_camera(commands: &mut Commands) {
     commands.spawn((
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection {
-            fov: 66.0_f32.to_radians(),
+            fov: 68.0_f32.to_radians(),
             near: 0.08,
-            far: 600.0,
+            far: 850.0,
             ..default()
         }),
         DistanceFog {
-            color: Color::srgb(0.14, 0.19, 0.27),
-            falloff: FogFalloff::ExponentialSquared { density: 0.0115 },
+            color: Color::srgb(0.11, 0.16, 0.24),
+            falloff: FogFalloff::ExponentialSquared { density: 0.0076 },
             ..default()
         },
-        Transform::from_xyz(-0.32, 2.2, 5.0),
+        Transform::from_xyz(-0.32, 1.8, 5.0),
         MainCamera,
     ));
 }

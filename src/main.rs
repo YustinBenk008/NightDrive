@@ -12,13 +12,13 @@ use nightdrive::gameplay::{
     GameplayController, GameplayEvent, GameplayFrameInput, GameplayPhase, GameplaySnapshot,
 };
 use nightdrive::persistence::SaveSystem;
-use nightdrive::physics::{PhysicsWorld, VehicleController, VehicleInput};
+use nightdrive::physics::{PhysicsWorld, VehicleController, VehicleInput, PHYSICS_DT};
 use nightdrive::road::{generate_road_network, RoadNetwork};
 use nightdrive::scene::{
     handle_camera_controls, spawn_camera, spawn_fogbound_world, spawn_vehicle_visuals,
     CabinInteriorRoot, CameraMode, CameraRigState, DeliveryBeaconRing, DeliveryBeaconRoot,
-    ExteriorBodyRoot, GroundPlane, MainCamera, SkyAnchor, SpeedNeedlePivot, SteeringWheelPivot,
-    TachNeedlePivot, VehicleVisualRoot, WheelVisualMesh,
+    ExteriorBodyRoot, ForestChunk, GroundPlane, MainCamera, SkyAnchor, SpeedNeedlePivot,
+    SteeringWheelPivot, TachNeedlePivot, VehicleVisualRoot, WheelVisualMesh,
 };
 use nightdrive::ui::{spawn_fogbound_ui, sync_ui, RestartButton, UiEntities, UiFlags};
 
@@ -30,6 +30,10 @@ struct SimulationState {
     gameplay: GameplayController,
     last_snapshot: GameplaySnapshot,
     accumulator: f32,
+    prev_pos: Vec3,
+    prev_rot: Quat,
+    render_pos: Vec3,
+    render_rot: Quat,
     ground_center: Vec2,
     smooth_wheel_deg: f32,
     smooth_speed_needle: f32,
@@ -59,6 +63,7 @@ fn setup_game(
     );
     let initial_target = gameplay.current_target().map(|t| t.position);
     let last_snapshot = gameplay.snapshot();
+    let spawn_pos = vehicle_cfg.spawn_position;
 
     spawn_fogbound_world(
         &mut commands,
@@ -86,6 +91,10 @@ fn setup_game(
         gameplay,
         last_snapshot,
         accumulator: 0.0,
+        prev_pos: spawn_pos,
+        prev_rot: Quat::IDENTITY,
+        render_pos: spawn_pos,
+        render_rot: Quat::IDENTITY,
         ground_center: Vec2::ZERO,
         smooth_wheel_deg: 0.0,
         smooth_speed_needle: 0.0,
@@ -106,7 +115,7 @@ fn physics_and_gameplay_system(
         (With<DeliveryBeaconRoot>, Without<GroundPlane>),
     >,
 ) {
-    let dt = time.delta_secs().min(0.1);
+    let dt = time.delta_secs().min(0.08);
     rig.elapsed += dt;
 
     if keys.just_pressed(KeyCode::F1) {
@@ -122,6 +131,10 @@ fn physics_and_gameplay_system(
         sim_ref.ground_center = Vec2::ZERO;
         sim_ref.accumulator = 0.0;
         let spawn = sim_ref.vehicle.config.spawn_position;
+        sim_ref.prev_pos = spawn;
+        sim_ref.prev_rot = Quat::IDENTITY;
+        sim_ref.render_pos = spawn;
+        sim_ref.render_rot = Quat::IDENTITY;
         sim_ref.gameplay.reset_run(&sim_ref.network, spawn);
         sim_ref.last_snapshot = sim_ref.gameplay.snapshot();
         if let Ok((mut b_tf, mut b_vis)) = beacon_q.get_single_mut() {
@@ -162,20 +175,25 @@ fn physics_and_gameplay_system(
         }
     };
 
-    // Fixed 60 Hz Rapier3D stepping.
-    let fixed_dt = 1.0 / 60.0;
-    sim.accumulator = (sim.accumulator + dt).min(fixed_dt * 5.0);
-    while sim.accumulator >= fixed_dt {
+    // Fixed 120 Hz Rapier3D stepping + smooth render-frame interpolation
+    // eliminates frame-pacing jitter on 60/120/144/240 Hz Linux monitors.
+    sim.accumulator = (sim.accumulator + dt).min(PHYSICS_DT * 8.0);
+    while sim.accumulator >= PHYSICS_DT {
         let sim_ref = &mut *sim;
+        sim_ref.prev_pos = sim_ref.vehicle.telemetry().position;
+        sim_ref.prev_rot = sim_ref.vehicle.telemetry().rotation;
         sim_ref
             .vehicle
-            .step(&mut sim_ref.physics, raw_input, fixed_dt);
+            .step(&mut sim_ref.physics, raw_input, PHYSICS_DT);
         sim_ref.physics.step();
         sim_ref.vehicle.sync_from_world(&sim_ref.physics);
-        sim_ref.accumulator -= fixed_dt;
+        sim_ref.accumulator -= PHYSICS_DT;
     }
 
+    let interp_alpha = (sim.accumulator / PHYSICS_DT).clamp(0.0, 1.0);
     let telemetry = *sim.vehicle.telemetry();
+    sim.render_pos = sim.prev_pos.lerp(telemetry.position, interp_alpha);
+    sim.render_rot = sim.prev_rot.slerp(telemetry.rotation, interp_alpha);
 
     if Vec2::new(telemetry.position.x, telemetry.position.z).distance(sim.ground_center) > 120.0 {
         sim.ground_center = Vec2::new(telemetry.position.x, telemetry.position.z);
@@ -216,6 +234,30 @@ fn physics_and_gameplay_system(
             }
         }
         sim_ref.last_snapshot = snap;
+    }
+}
+
+/// Toggles distant road-segment giant-forest chunks outside fog distance so
+/// every meter of the highway stays densely wooded at rock-solid FPS.
+fn sync_forest_chunks_system(
+    sim: Res<SimulationState>,
+    mut chunks_q: Query<(&ForestChunk, &mut Visibility)>,
+) {
+    let pos = sim.render_pos;
+    let max_vis_dist = 310.0_f32;
+    for (chunk, mut vis) in chunks_q.iter_mut() {
+        let dx = chunk.center.x - pos.x;
+        let dz = chunk.center.z - pos.z;
+        let limit = max_vis_dist + chunk.radius;
+        let visible = dx * dx + dz * dz <= limit * limit;
+        let target = if visible {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        if *vis != target {
+            *vis = target;
+        }
     }
 }
 
@@ -280,14 +322,16 @@ fn sync_vehicle_and_scene_visuals_system(
 ) {
     let dt = time.delta_secs().min(0.1);
     let telemetry = *sim.vehicle.telemetry();
+    let render_pos = sim.render_pos;
+    let render_rot = sim.render_rot;
 
     if let Ok(mut v_tf) = vehicle_root_q.get_single_mut() {
-        v_tf.translation = telemetry.position;
-        v_tf.rotation = telemetry.rotation;
+        v_tf.translation = render_pos;
+        v_tf.rotation = render_rot;
     }
     if let Ok(mut sky_tf) = sky_q.get_single_mut() {
-        sky_tf.translation.x = telemetry.position.x;
-        sky_tf.translation.z = telemetry.position.z;
+        sky_tf.translation.x = render_pos.x;
+        sky_tf.translation.z = render_pos.z;
     }
     if let Ok(mut ring_tf) = beacon_ring_q.get_single_mut() {
         let pulse = 1.0 + 0.08 * (rig.elapsed * 3.2).sin();
@@ -350,8 +394,10 @@ fn sync_camera_system(
     mut camera_q: Query<&mut Transform, With<MainCamera>>,
 ) {
     let dt = time.delta_secs().min(0.1);
-    let alpha = 1.0 - (-12.0 * dt).exp();
+    let alpha = 1.0 - (-10.0 * dt).exp();
     let telemetry = *sim.vehicle.telemetry();
+    let render_pos = sim.render_pos;
+    let render_rot = sim.render_rot;
 
     let Ok(mut cam_tf) = camera_q.get_single_mut() else {
         return;
@@ -362,22 +408,25 @@ fn sync_camera_system(
             let target_pitch = if rig.reduced_motion {
                 0.0
             } else {
-                (-telemetry.longitudinal_accel * 0.0025).clamp(-0.045, 0.045)
+                (-telemetry.longitudinal_accel * 0.0016).clamp(-0.028, 0.028)
             };
             let target_roll = if rig.reduced_motion {
                 0.0
             } else {
-                (-telemetry.steer_angle_rad * (telemetry.horizontal_speed_mps / 25.0) * 0.06)
-                    .clamp(-0.05, 0.05)
+                (-telemetry.steer_angle_rad * (telemetry.horizontal_speed_mps / 28.0) * 0.035)
+                    .clamp(-0.032, 0.032)
             };
             rig.smooth_pitch += (target_pitch - rig.smooth_pitch) * alpha;
             rig.smooth_roll += (target_roll - rig.smooth_roll) * alpha;
 
-            let vib = if rig.vibration_enabled && !rig.reduced_motion {
-                let amp = 0.0015 + (telemetry.horizontal_speed_mps / 35.0) * 0.004;
+            let vib = if rig.vibration_enabled
+                && !rig.reduced_motion
+                && telemetry.horizontal_speed_mps > 3.0
+            {
+                let amp = ((telemetry.horizontal_speed_mps - 3.0) / 38.0).clamp(0.0, 1.0) * 0.0022;
                 Vec3::new(
-                    (rig.elapsed * 29.0).sin() * amp * 0.5,
-                    (rig.elapsed * 37.0).cos() * amp,
+                    (rig.elapsed * 22.0).sin() * amp * 0.5,
+                    (rig.elapsed * 28.0).cos() * amp,
                     0.0,
                 )
             } else {
@@ -385,20 +434,28 @@ fn sync_camera_system(
             };
 
             let eye_local = Vec3::new(-0.32, 0.85, -0.44) + vib;
-            cam_tf.translation = telemetry.position + telemetry.rotation * eye_local;
+            cam_tf.translation = render_pos + render_rot * eye_local;
             let head_rot = Quat::from_euler(
                 EulerRot::YXZ,
                 rig.head_yaw,
                 rig.head_pitch + rig.smooth_pitch,
                 rig.smooth_roll,
             );
-            cam_tf.rotation = telemetry.rotation * head_rot;
+            cam_tf.rotation = render_rot * head_rot;
         }
         CameraMode::Chase => {
-            let desired = telemetry.position + telemetry.rotation * Vec3::new(0.0, 2.35, 6.2);
-            let chase_alpha = 1.0 - (-8.0 * dt).exp();
+            // Level yaw-only chase rig prevents road micro-bumps from tilting the camera.
+            let fwd = render_rot * Vec3::NEG_Z;
+            let flat_fwd = Vec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero();
+            let heading = if flat_fwd.length_squared() > 1e-4 {
+                Quat::from_rotation_y((-flat_fwd.x).atan2(-flat_fwd.z))
+            } else {
+                Quat::IDENTITY
+            };
+            let desired = render_pos + heading * Vec3::new(0.0, 2.55, 6.6);
+            let chase_alpha = 1.0 - (-9.5 * dt).exp();
             rig.chase_pos = rig.chase_pos.lerp(desired, chase_alpha);
-            let look_at = telemetry.position + telemetry.rotation * Vec3::new(0.0, 0.75, -5.0);
+            let look_at = render_pos + heading * Vec3::new(0.0, 1.15, -7.0);
             cam_tf.translation = rig.chase_pos;
             cam_tf.look_at(look_at, Vec3::Y);
         }
@@ -468,10 +525,10 @@ fn sync_ui_system(
 
 fn main() {
     App::new()
-        .insert_resource(ClearColor(Color::srgb(0.08, 0.11, 0.17)))
+        .insert_resource(ClearColor(Color::srgb(0.08, 0.12, 0.19)))
         .insert_resource(AmbientLight {
-            color: Color::srgb(0.35, 0.45, 0.62),
-            brightness: 210.0,
+            color: Color::srgb(0.38, 0.48, 0.66),
+            brightness: 265.0,
         })
         .init_resource::<CameraRigState>()
         .init_resource::<AudioControlState>()
@@ -491,6 +548,7 @@ fn main() {
                 handle_camera_controls,
                 handle_audio_mute_input,
                 physics_and_gameplay_system,
+                sync_forest_chunks_system,
                 sync_vehicle_and_scene_visuals_system,
                 sync_camera_system,
                 sync_audio_system,

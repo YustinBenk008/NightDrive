@@ -239,16 +239,16 @@ pub fn spawn_vehicle_visuals(
             for side in [-0.72_f32, 0.72_f32] {
                 veh.spawn((
                     SpotLight {
-                        color: Color::srgb(1.0, 0.9, 0.72),
-                        intensity: 420_000.0,
-                        range: 98.0,
-                        outer_angle: 0.62,
-                        inner_angle: 0.26,
+                        color: Color::srgb(1.0, 0.91, 0.74),
+                        intensity: 620_000.0,
+                        range: 130.0,
+                        outer_angle: 0.76,
+                        inner_angle: 0.30,
                         shadows_enabled: false,
                         ..default()
                     },
-                    Transform::from_xyz(side, 0.14, -half_l - 0.08)
-                        .looking_at(Vec3::new(side * 0.6, -1.6, -32.0), Vec3::Y),
+                    Transform::from_xyz(side, 0.16, -half_l - 0.08)
+                        .looking_at(Vec3::new(side * 0.65, -0.75, -34.0), Vec3::Y),
                 ));
             }
 
