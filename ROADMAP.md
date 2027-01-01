@@ -1,28 +1,16 @@
-# NightDrive — Development Roadmap
+# NightDrive — Native Linux Roadmap
 
 ## Completed
 
-- Phase 0: Project setup, TypeScript strict, ESLint, Prettier, Vitest
-- Phase 1: Babylon.js 3D scene, WebGPU/WebGL fallback, night scene, debug camera, debug panel, loading/error screens, Playwright E2E
-- Phase 2: Rapier 3D physics, fixed timestep, ground/road colliders, chassis rigid body, gravity, collision detection, visual sync with interpolation, reset mechanical, upside-down detection, physics debug renderer (wireframe colliders), visibility change handling, extended debug telemetry (physics steps, accumulator, chassis position, velocity, grounded/upsideDown state)
-- Phase 3: Vehicle controller — raycast wheels with suspension, tire model (friction ellipse + lateral slip), engine force, steering with speed reduction, brakes/reverse, handbrake, smoothed input, chase camera, wheel visuals + contact debug (F3), extended telemetry (speed, wheels, steer), 52 new unit tests (97 total) and driving E2E tests
-- Phase 4: First-person driver camera (pointer-lock head look, secondary motion, deterministic vibration, mode transitions), placeholder late-1980s cabin (16 named anchors, charcoal/amber palette), steering wheel, speedometer, estimated tachometer, indicators, accessibility controls (reduced motion, vibration toggle), camera controls overlay, 300 total unit tests, E2E camera tests. Camera orientation convention validated: world-space forward is +z (no 180° flip).
-- Phase 5: Audio, HUD, and subtitles — Babylon AudioEngineV2 adapter behind a `GameAudioEngine` contract, layered engine audio (idle/low/mid/high/load cross-fade + playback-rate RPM), road/wind/tire/collision sounds, night ambience + spatial power-line hum, WebAudio listener synchronized to the +Z driver forward, autoplay unlock screen, master mute + F6 debug/settings panels, minimal HUD overlay, demo subtitle track, procedural WAV generator, 412 total unit tests and 34 E2E tests.
-- Phase 6: Procedural road generator — deterministic Mulberry32 frontier generator (`straight`, cubic Bézier `curve`, and T-`junction` segments), Babylon.js box/ribbon/thin-instanced divider builder, Rapier cuboid/trimesh colliders, ref-counted 50m tile streaming (`renderRadius: 200m`, `physicsRadius: 300m`, bounded per-frame load/unload), dynamic ground recentering, and procedural roadside lamps/trees.
-- Phase 7: Gameplay loop — deterministic roadside delivery waypoints (`DeliveryPlanner`), pure state machine (`GameplayController`: `ready` / `active` / `gameover`) with countdown timer, distance + delivery + time-bonus scoring, rollover grace window, lightweight 3D amber beacon (`DeliveryBeaconVisual`), top-center gameplay HUD (`GameplayHudView`), full-screen game-over summary (`GameOverScreen`), and versioned `localStorage` persistence (`SaveSystem`).
-
-## In Progress
-
-None.
+- **Web Prototype (Phases 0–7):** Archived on branch `web-archive` (TypeScript, Babylon.js, Rapier WASM, Fogbound Midnight visuals, 480 unit tests + 37 Playwright E2E tests).
+- **Native Linux Architecture Migration (Rust + Bevy 0.15 + Rapier3D 0.22):**
+  - Pure native Linux ELF binary (`wayland` + `x11`, Vulkan/OpenGL via `wgpu`, ALSA/PipeWire native WAV audio, XDG `~/.local/share/nightdrive/save.json` save system, `.desktop` launcher).
+  - Native Rapier3D fixed 60 Hz 4-wheel raycast vehicle physics (suspension, friction ellipse, Ackermann steering, torque taper, handbrake, reset, upside-down detection).
+  - Deterministic Mulberry32 procedural road network (`straight`, cubic Bézier `curve`, T-`junction`) with cuboid/trimesh colliders and dynamic ground recentering.
+  - Fogbound Midnight Drive 3D visuals: exponential slate-blue mist, procedural cratered full moon + halo, wet asphalt with white dashes & shoulder edge lines, layered dark pine forest, wooden utility poles + power lines, reflective delineators, guardrails, eerie roadside silhouette, 1980s cabin with procedural backlit dials, wipers, mirror, steering wheel + hands, and burgundy hatchback exterior with crimson taillights.
+  - Complete Phase 7 gameplay loop (deliveries, countdown timer, distance + delivery + time-bonus scoring, rollover grace, Game Over summary, XDG persistence) and headless `cargo test` suite + GitHub Actions Linux binary CI.
 
 ## Next
 
-- Phase 8: Narrative engine & atmospheric horror events — synchronized radio/recording story tracks, road-triggered environmental anomalies, and final art/audio integration
-
-## Blocked
-
-None.
-
-## Discarded
-
-None.
+- **Phase 8 — Narrative Engine & Horror Events:** Synchronized radio/cassette horror stories, road-triggered paranormal encounters, weather/rain shaders, and Blender GLTF final vehicle/environment assets.
+- **Linux Packaging:** AppImage / Flatpak / `.deb` release packages via GitHub Releases.

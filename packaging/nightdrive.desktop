@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=NightDrive
+Comment=Native Linux 3D Fogbound Midnight Driving Game
+Exec=nightdrive
+Categories=Game;Simulation;
+Terminal=false
+StartupWMClass=nightdrive
